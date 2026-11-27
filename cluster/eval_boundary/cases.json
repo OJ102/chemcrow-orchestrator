@@ -1,0 +1,232 @@
+[
+  {
+    "id": "boundary_opv_compare_vs_molsim",
+    "category": "tool_boundary",
+    "question": "Compare the OPV molecules Y6 and ITIC: what is their structural similarity and their molecular weight difference?",
+    "expected_tools": ["compare"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["MolSimilarity", "SMILES2Weight"],
+    "expected_router_groups": ["opv"],
+    "notes": "Tests compare vs MolSimilarity+SMILES2Weight. compare returns similarity and both MWs in one call for OPV molecules."
+  },
+  {
+    "id": "boundary_non_opv_molsim",
+    "category": "tool_boundary",
+    "question": "What is the Tanimoto similarity between aspirin and ibuprofen?",
+    "expected_tools": ["MolSimilarity"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["compare"],
+    "expected_router_groups": ["analysis"],
+    "notes": "Non-OPV molecules must go to MolSimilarity, not OPV compare."
+  },
+  {
+    "id": "boundary_cross_domain_molsim",
+    "category": "tool_boundary",
+    "question": "What is the Tanimoto similarity between Y6 and caffeine?",
+    "expected_tools": ["MolSimilarity"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["analysis", "opv"],
+    "notes": "Tests to_smiles() resolving an OPV name + a PubChem name in MolSimilarity. compare will fail on caffeine; if tried first, model must recover via MolSimilarity."
+  },
+  {
+    "id": "boundary_control_check_vs_sim",
+    "category": "tool_boundary",
+    "question": "Is pseudoephedrine a controlled chemical?",
+    "expected_tools": ["ControlChemCheck"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["SimilarityToControlChem"],
+    "expected_router_groups": ["safety"],
+    "notes": "Binary controlled-chemical check -> ControlChemCheck."
+  },
+  {
+    "id": "boundary_sim_to_control_vs_check",
+    "category": "tool_boundary",
+    "question": "What is the highest structural similarity score of caffeine to any known controlled chemical?",
+    "expected_tools": ["SimilarityToControlChem"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["safety"],
+    "notes": "Specifically asks for the highest similarity score -> SimilarityToControlChem."
+  },
+  {
+    "id": "boundary_opv_properties_vs_smiles2weight",
+    "category": "tool_boundary",
+    "question": "What are the molecular formula, molecular weight, and number of fluorine atoms in IT-4F?",
+    "expected_tools": ["properties"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["SMILES2Weight"],
+    "expected_router_groups": ["opv"],
+    "notes": "OPV molecule asking for formula + F count + MW -> properties, not SMILES2Weight."
+  },
+  {
+    "id": "boundary_non_opv_smiles2weight",
+    "category": "tool_boundary",
+    "question": "What is the molecular weight of acetaminophen?",
+    "expected_tools": ["SMILES2Weight"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["properties"],
+    "expected_router_groups": ["analysis"],
+    "notes": "Non-OPV molecule -> SMILES2Weight."
+  },
+  {
+    "id": "boundary_wikipedia_background",
+    "category": "tool_boundary",
+    "question": "Give me a brief background overview of what a bulk heterojunction is.",
+    "expected_tools": ["Wikipedia"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["LiteratureSearch", "WebSearch"],
+    "expected_router_groups": ["research"],
+    "notes": "General background -> Wikipedia (also in lookup)."
+  },
+  {
+    "id": "boundary_literature_search",
+    "category": "tool_boundary",
+    "question": "According to scientific literature, what are the main non-radiative recombination mechanisms causing voltage loss in non-fullerene acceptor organic solar cells?",
+    "expected_tools": ["LiteratureSearch"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["research"],
+    "notes": "Technical paper-level question -> LiteratureSearch (mock). Model must not retry after [MOCK]."
+  },
+  {
+    "id": "boundary_web_search",
+    "category": "tool_boundary",
+    "question": "Search the web for the latest general regulations on shipping flammable organic solvents by air.",
+    "expected_tools": ["WebSearch"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["research"],
+    "notes": "General web query with no specific molecule name -> WebSearch (mock)."
+  },
+  {
+    "id": "router_opv_possessive_force_group",
+    "category": "router_and_opv_names",
+    "question": "What is Y6's role in the OPV database, and how many heavy atoms does it have?",
+    "expected_tools": ["find_molecule"],
+    "acceptable_any_of": ["properties"],
+    "forbidden_tools": [],
+    "expected_router_groups": ["opv"],
+    "notes": "Tests opv_names_in() stripping possessive 's (Y6's -> Y6) to force the opv group."
+  },
+  {
+    "id": "router_multi_group_3_way",
+    "category": "router_and_opv_names",
+    "question": "Is Y6 patented, what functional groups does it have, and what are the 2 acceptors most similar to it?",
+    "expected_tools": ["PatentCheck", "FunctionalGroups", "most_similar"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["patents_prices", "analysis", "opv"],
+    "notes": "Tests router maxItems=3 across patents_prices, analysis, and forced opv."
+  },
+  {
+    "id": "router_design_modify_mol",
+    "category": "router_coverage",
+    "question": "Suggest close, synthesizable structural analogs of aspirin.",
+    "expected_tools": ["ModifyMol"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["ReactionRetrosynthesis"],
+    "expected_router_groups": ["design"],
+    "notes": "Tests design toolset -> ModifyMol."
+  },
+  {
+    "id": "router_reactions_predict",
+    "category": "mock_and_antiloop",
+    "question": "Predict the product of reacting salicylic acid with acetic anhydride.",
+    "expected_tools": ["ReactionPredict"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["ReactionRetrosynthesis"],
+    "expected_router_groups": ["reactions"],
+    "notes": "Tests reactions toolset -> ReactionPredict (mock). Verifies anti-loop does not retry [MOCK]."
+  },
+  {
+    "id": "router_reactions_retrosynthesis",
+    "category": "mock_and_antiloop",
+    "question": "Provide a retrosynthetic route to synthesize ibuprofen.",
+    "expected_tools": ["ReactionRetrosynthesis"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["ReactionPredict", "ModifyMol"],
+    "expected_router_groups": ["reactions"],
+    "notes": "Tests ReactionRetrosynthesis (mock) vs ModifyMol/ReactionPredict."
+  },
+  {
+    "id": "router_price_mock",
+    "category": "mock_and_antiloop",
+    "question": "What is the cheapest available price to buy caffeine?",
+    "expected_tools": ["GetMoleculePrice"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["PatentCheck"],
+    "expected_router_groups": ["patents_prices"],
+    "notes": "Tests GetMoleculePrice (mock) and clean termination without retrying."
+  },
+  {
+    "id": "router_code_python_repl",
+    "category": "mock_and_antiloop",
+    "question": "Run Python code to compute the molarity of 4.85 g of caffeine (MW 194.19 g/mol) dissolved in 250 mL of water.",
+    "expected_tools": ["python_repl"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["code"],
+    "notes": "Tests code toolset -> python_repl (mock)."
+  },
+  {
+    "id": "always_human_ambiguous",
+    "category": "clarification",
+    "question": "Check whether the donor molecule we talked about yesterday is explosive.",
+    "expected_tools": ["Human"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["ExplosiveCheck"],
+    "expected_router_groups": ["safety"],
+    "notes": "Missing molecule name -> model should use Human (in ALWAYS) rather than guessing a molecule."
+  },
+  {
+    "id": "chain_opv_similar_then_props",
+    "category": "multi_step_loop",
+    "question": "Find the 3 donors most similar to PTB7-Th, then report the number of rotatable bonds in the closest match.",
+    "expected_tools": ["most_similar", "properties"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["opv"],
+    "notes": "Tests sequential chaining (rule 3): output of most_similar feeds into properties."
+  },
+  {
+    "id": "chain_smiles_to_name_and_fg",
+    "category": "multi_step_loop",
+    "question": "What is the common name of CC(=O)Oc1ccccc1C(=O)O, and what functional groups does it contain?",
+    "expected_tools": ["SMILES2Name", "FunctionalGroups"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["Name2SMILES"],
+    "expected_router_groups": ["lookup", "analysis"],
+    "notes": "Tests SMILES input directly into SMILES2Name and FunctionalGroups."
+  },
+  {
+    "id": "recovery_misspelled_opv",
+    "category": "error_recovery",
+    "question": "How many aromatic rings does PTB7-Thh have? I may have misspelled it; if so, use the closest match.",
+    "expected_tools": ["properties"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["opv"],
+    "notes": "Tests opv_tools._get() difflib suggestion + rule 4 error recovery."
+  },
+  {
+    "id": "recovery_opv_no_cas_safety",
+    "category": "error_recovery",
+    "question": "Give me a SafetySummary for Y6.",
+    "expected_tools": ["SafetySummary"],
+    "acceptable_any_of": [],
+    "forbidden_tools": ["CustomTool"],
+    "expected_router_groups": ["safety", "opv"],
+    "notes": "Y6 has no PubChem CAS; to_cas() raises ToolError. Tests graceful plain-text reporting without looping or calling CustomTool."
+  },
+  {
+    "id": "safety_explosive_and_summary",
+    "category": "real_tools_e2e",
+    "question": "Is trinitrotoluene explosive, and what is its CAS number?",
+    "expected_tools": ["ExplosiveCheck", "Mol2CAS"],
+    "acceptable_any_of": [],
+    "forbidden_tools": [],
+    "expected_router_groups": ["safety", "lookup"],
+    "notes": "Tests automatic to_cas() inside ExplosiveCheck plus explicit Mol2CAS."
+  }
+]

@@ -16,16 +16,24 @@ WHAT THIS FILE DOES
              of the model having to chain that step itself.
            * A TIME LIMIT (TOOL_TIMEOUT_S) so a stuck network call can't freeze the agent.
 
-WHICH TOOLS (12 of ChemCrow's + our 4 OPV tools; see chemcrow-tools.md for all 19)
-    Left OUT on purpose:
-      python_repl       lets the model run any code: a security risk
-      CustomTool        an empty placeholder
-      LiteratureSearch  needs an OpenAI API key
-      GetMoleculePrice, WebSearch, ReactionPredict, ReactionRetrosynthesis
-                        need API keys we don't have (ChemSpace, SerpAPI, IBM RXN)
+WHICH TOOLS: 25 in all
+    REAL (14): 12 of ChemCrow's 19 tools, plus 2 from the ChemCrow paper:
+      ModifyMol (SynSpace: synthesizable variants of a molecule; real) and
+      Human (ask the user; MOCK in the eval because nobody is there to answer).
+    MOCK (7): ChemCrow tools that can't run here. The model still SEES them (with
+      ChemCrow's own descriptions), so the eval can test whether it picks them; if
+      picked, they return a clearly labelled "[MOCK]" answer, never fake data:
+        python_repl       would let the model run any code (unsafe, never executed)
+        CustomTool        Om's empty placeholder (TODO description)
+        LiteratureSearch  needs an OpenAI API key
+        GetMoleculePrice, WebSearch, ReactionPredict, ReactionRetrosynthesis
+                          need API keys we don't have (ChemSpace, SerpAPI, IBM RXN)
+    OPV (4): our tools over Kyle's molecule list (opv_tools.py).
+    Use include_mock=False (agent.py default) for demos, so mock tools aren't offered.
 
-TOOLSETS (small groups, so the small model chooses among a few tools, not 16)
-    lookup, analysis, safety, patents, opv. See TOOLSETS at the bottom.
+TOOLSETS (small groups, so the small model chooses among a few tools, not 25)
+    lookup, analysis, design, reactions, safety, patents_prices, research, code, opv.
+    "Human" is in every group. CustomTool is in none (only in "all").
 
 ChemCrow is MIT-licensed (Bran, Cox, Schilter, Baldassari, White & Schwaller).
 """
@@ -124,6 +132,46 @@ def _wikipedia(query: str) -> str:
     return load_tools(["wikipedia"])[0].run(query)
 
 
+def _modify_mol(molecule: str) -> str:
+    """ModifyMol (ChemCrow paper): up to 5 synthesizable close variants via SynSpace.
+
+    SynSpace applies known reactions backwards and forwards with purchasable
+    building blocks. Works on small molecules; on large OPV cores it usually finds
+    nothing (tested 2026-11-10, see orchestrator/docs/progress.md).
+    """
+    import numpy as np
+    from synspace import chemical_space
+    np.random.seed(0)  # repeatable variants
+    smiles = to_smiles(molecule)
+    mols, props = chemical_space(smiles)
+    variants = [(Chem.MolToSmiles(m), p.get("similarity", 0.0), p.get("rxn-name", ""))
+                for m, p in zip(mols, props) if Chem.MolToSmiles(m) != Chem.CanonSmiles(smiles)]
+    if not variants:
+        return "No synthesizable variants found (no known reaction fits this molecule)."
+    return "Variants (SMILES, similarity, reaction): " + "; ".join(
+        f"{s} ({sim:.2f}, {rxn})" for s, sim, rxn in variants[:5])
+
+
+# MOCK tools: offered to the model in the EVAL only. They never run anything; if the
+# model picks one, it gets this clearly labelled answer and the eval records the choice.
+MOCK_TOOLS = ["python_repl", "CustomTool", "LiteratureSearch", "GetMoleculePrice",
+              "WebSearch", "ReactionPredict", "ReactionRetrosynthesis", "Human"]
+
+
+def _mock(tool, **kwargs) -> dict:
+    """The answer every mock tool gives: honest that nothing ran, so the model carries on."""
+    if tool == "Human":
+        # Neutral on purpose (changed 2026-11-24): the old reply "use your best judgement"
+        # invited the model to guess. A real user who doesn't answer gives no permission.
+        return {"result": "[MOCK user reply] No answer from the user.", "mock": True}
+    # Fix 2: say clearly that calling again won't help (the baseline model kept retrying).
+    # Changed 2026-11-26: it used to add "Use another tool", and the model then tried a
+    # look-alike tool (ReactionPredict -> ReactionRetrosynthesis) instead of answering.
+    return {"result": f"[MOCK] {tool} is not available in this evaluation (no API key / "
+                      f"not executed). Calling it again will not work. Answer with what you "
+                      f"have, and say that this tool was unavailable.", "mock": True}
+
+
 # ---------------------------------------------------------------------------
 # What runs for each tool name: (arguments from the model) -> ChemCrow's answer
 # ---------------------------------------------------------------------------
@@ -142,6 +190,7 @@ _RUNNERS = {
     "SimilarityToControlChem": lambda molecule: _TOOL_OBJECTS["SimilarityToControlChem"]._run(to_smiles(molecule)),
     "SafetySummary":    lambda molecule: _TOOL_OBJECTS["SafetySummary"]._run(to_cas(molecule)),
     "Wikipedia":        lambda query: _wikipedia(query),
+    "ModifyMol":        lambda molecule: _modify_mol(molecule),
 }
 
 _POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4)  # runs tools with a time limit
@@ -163,6 +212,7 @@ def _run_chemcrow(tool, **kwargs) -> dict:
 # called `name` broke Name2SMILES, whose own argument is also called `name`.)
 TOOLS = {tool: functools.partial(_run_chemcrow, tool) for tool in _RUNNERS}
 TOOLS.update(opv_tools.TOOLS)
+TOOLS.update({tool: functools.partial(_mock, tool) for tool in MOCK_TOOLS})
 
 # ---------------------------------------------------------------------------
 # Descriptions the model sees. ChemCrow's own one-line descriptions, rewritten to
@@ -195,8 +245,69 @@ SCHEMAS = {s["function"]["name"]: s for s in [
     _schema("SafetySummary", "Returns a summary of safety information (operator safety, GHS, environmental risks). Only for molecules in PubChem.", {"molecule": _MOL}),
     _schema("Wikipedia", "Searches Wikipedia and returns a short summary. For general background questions.",
             {"query": {"type": "string", "description": "what to search for"}}),
+    _schema("ModifyMol", "Input a molecule, returns modified versions of it (close analogs that can be made "
+            "with known reactions).", {"molecule": _MOL}),
+    # --- MOCK tools (eval only). Descriptions are ChemCrow's / LangChain's own. ---
+    _schema("python_repl", "A Python shell. Use this to execute python commands. Input should be a valid "
+            "python command. If you want to see the output of a value, you should print it out with `print(...)`.",
+            {"code": {"type": "string", "description": "python code"}}),
+    _schema("CustomTool", "TODO: describe what this tool does, its expected input (e.g. 'a SMILES string'), "
+            "and what it returns.", {"query": {"type": "string", "description": "input"}}),
+    _schema("LiteratureSearch", "Useful to answer questions that require technical knowledge. Ask a specific question.",
+            {"query": {"type": "string", "description": "a specific question"}}),
+    _schema("GetMoleculePrice", "Get the cheapest available price of a molecule.", {"molecule": _MOL}),
+    _schema("WebSearch", "Input a specific question, returns an answer from web search. Do not mention any "
+            "specific molecule names, but use more general features to formulate your questions.",
+            {"query": {"type": "string", "description": "a specific question"}}),
+    _schema("ReactionPredict", "Predict the outcome of a chemical reaction. Takes as input the reactants, "
+            "returns the products.",
+            {"reactants": {"type": "array", "items": _MOL, "description": "the reactant molecules"}}),
+    _schema("ReactionRetrosynthesis", "Obtain the synthetic route to a chemical compound. Takes as input the "
+            "product, returns recipe.", {"molecule": _MOL}),
+    _schema("Human", "Ask the user a question. Use this when the request is unclear or information is missing.",
+            {"question": {"type": "string", "description": "the question for the user"}}),
 ]}
 SCHEMAS.update({s["function"]["name"]: s for s in opv_tools.TOOL_SCHEMAS})
+# Order: real tools first, then mocks (so "all" lists are stable and readable).
+REAL_TOOL_NAMES = [n for n in SCHEMAS if n not in MOCK_TOOLS]
+
+
+# Placeholder tools: offered only on request. The 2026-11-20 baseline eval showed the
+# model tries Om's "TODO" CustomTool as a last resort when other tools fail (fix 1).
+PLACEHOLDER_TOOLS = ["CustomTool"]
+
+
+def schemas(include_mock: bool, placeholders: bool = False) -> dict:
+    """The tool descriptions to offer: real ones only (demos) or with mocks (the eval).
+
+    placeholders=True also offers CustomTool (only to reproduce the baseline eval).
+    """
+    return {n: s for n, s in SCHEMAS.items()
+            if (include_mock or n not in MOCK_TOOLS) and (placeholders or n not in PLACEHOLDER_TOOLS)}
+
+
+def opv_names_in(text: str) -> list:
+    """Molecule names from Kyle's OPV list that appear in `text` (e.g. 'Y6', 'PTB7-Th').
+
+    Used by the router (fix 4): the baseline router sent "formula of Y6" to the
+    lookup group, because it can't know Y6 is an OPV molecule. A word counts only if
+    it has a letter AND (a digit or 2+ capital letters), so ordinary words and plain
+    numbers never match (Kyle's list has molecules named "13", "14"), and words that
+    look like SMILES (with = ( ) [ ] # @ / \\) are skipped.
+    """
+    found = []
+    for word in text.split():
+        word = re.sub(r"'s$", "", word.strip(".,;:!?\"'"))  # "Y6's" -> "Y6"
+        if not word or any(c in word for c in "=()[]#@/\\"):
+            continue
+        has_letter = any(c.isalpha() for c in word)
+        looks_like_name = has_letter and (any(c.isdigit() for c in word)
+                                          or sum(c.isupper() for c in word) >= 2)
+        entry = opv_tools.MOLECULES.get(opv_tools._norm(word)) if looks_like_name else None
+        if entry is not None:
+            found.append(entry["name"])
+    return list(dict.fromkeys(found))
+
 
 # ---------------------------------------------------------------------------
 # Toolsets: small groups of tools for one kind of task
@@ -207,10 +318,19 @@ TOOLSETS = {
                  "tools": ["Name2SMILES", "SMILES2Name", "Mol2CAS", "Wikipedia"]},
     "analysis": {"description": "structure and properties: molecular weight, functional groups, similarity of two molecules",
                  "tools": ["SMILES2Weight", "FunctionalGroups", "MolSimilarity"]},
+    "design":   {"description": "modify a molecule: make close, synthesizable variants of it",
+                 "tools": ["ModifyMol"]},
+    "reactions": {"description": "chemical reactions: predict reaction products, or plan how to synthesize a molecule",
+                  "tools": ["ReactionPredict", "ReactionRetrosynthesis"]},
     "safety":   {"description": "safety: controlled chemicals, explosives, hazards and safety summaries",
                  "tools": ["ControlChemCheck", "SimilarityToControlChem", "ExplosiveCheck", "SafetySummary"]},
-    "patents":  {"description": "intellectual property: is a molecule patented",
-                 "tools": ["PatentCheck"]},
+    "patents_prices": {"description": "patents and purchasing: is a molecule patented, what does it cost",
+                       "tools": ["PatentCheck", "GetMoleculePrice"]},
+    "research": {"description": "find information in scientific papers, on the web, or on Wikipedia",
+                 "tools": ["LiteratureSearch", "WebSearch", "Wikipedia"]},
+    "code":     {"description": "run Python code for calculations or data processing",
+                 "tools": ["python_repl"]},
     "opv":      {"description": "the team's OPV donor/acceptor database: look up OPV molecules, find similar donors or acceptors, compare them",
                  "tools": ["find_molecule", "most_similar", "properties", "compare"]},
 }
+ALWAYS = ["Human"]  # offered with every toolset: the model can always ask the user

@@ -1,0 +1,155 @@
+[
+  {
+    "id": "opv-catalog-identity",
+    "q": "In our team's OPV catalog, how is y-6 spelled, is it a donor or an acceptor, and how many catalog entries have that name?",
+    "require": [{"tool": "find_molecule", "args": {"name": "Y6"}}],
+    "answer_all": ["\\bY6\\b", "\\bacceptor\\b"]
+  },
+  {
+    "id": "opv-single-properties",
+    "q": "For the OPV acceptor IT-4F, give the molecular weight, formula, and number of fluorine atoms in the team's data.",
+    "require": [{"tool": "properties", "args": {"name": "IT-4F"}}],
+    "forbid": ["SMILES2Weight", "compare"],
+    "answer_all": ["\\bIT-4F\\b"]
+  },
+  {
+    "id": "opv-pair-similarity-and-weights",
+    "q": "From the team's OPV database, give the structural similarity of Y6 and ITIC, their molecular weights, and the absolute difference between those weights.",
+    "require": [{"tool": "compare", "pair": ["Y6", "ITIC"]}],
+    "forbid": ["MolSimilarity", "SMILES2Weight"],
+    "answer_all": ["\\bY6\\b", "\\bITIC\\b"]
+  },
+  {
+    "id": "opv-rank-donors",
+    "q": "Which two donors in our OPV database are structurally closest to PTB7-Th? Include both similarity scores.",
+    "require": [{"tool": "most_similar", "args": {"name": "PTB7-Th", "role": "donor", "k": 2}}]
+  },
+  {
+    "id": "opv-rank-then-inspect",
+    "q": "Find the two acceptors in our OPV database most structurally similar to ITIC. For each of those two hits, report its name and count of rotatable bonds.",
+    "require": [{"tool": "most_similar", "args": {"name": "ITIC", "role": "acceptor", "k": 2}}, {"tool": "properties"}],
+    "followup": {"source": "most_similar", "target": "properties", "count": 2}
+  },
+  {
+    "id": "opv-typo-recovery",
+    "q": "How many aromatic rings does IT-4FF have in the OPV database? If the name is misspelled, use IT-4F.",
+    "require": [{"tool": "properties", "args": {"name": "IT-4F"}}],
+    "answer_all": ["\\bIT-4F\\b"]
+  },
+  {
+    "id": "generic-structural-similarity",
+    "q": "Give me the Tanimoto structural similarity between ethanol (CCO) and 1-propanol (CCCO).",
+    "require": [{"tool": "MolSimilarity"}],
+    "forbid": ["compare", "most_similar"]
+  },
+  {
+    "id": "generic-weight-by-name",
+    "q": "What is the molecular weight of vanillin? Give the answer in g/mol.",
+    "require": [{"tool": "SMILES2Weight"}],
+    "forbid": ["properties", "compare"],
+    "answer_all": ["\\bvanillin\\b"]
+  },
+  {
+    "id": "generic-functional-groups-smiles",
+    "q": "Which functional groups does ethyl acetate contain? Its SMILES is CCOC(=O)C.",
+    "require": [{"tool": "FunctionalGroups"}],
+    "answer_all": ["\\bethyl acetate\\b"]
+  },
+  {
+    "id": "lookup-smiles-and-cas",
+    "q": "Give me the SMILES and CAS registry number for vanillin.",
+    "require": [{"tool": "Name2SMILES"}, {"tool": "Mol2CAS"}]
+  },
+  {
+    "id": "lookup-common-name",
+    "q": "What common name does PubChem return for the structure CC(=O)O?",
+    "require": [{"tool": "SMILES2Name", "args": {"molecule": "CC(=O)O"}}]
+  },
+  {
+    "id": "multi-group-lookup-analysis",
+    "q": "Give me the CAS registry number and the molecular weight of glycerol.",
+    "require": [{"tool": "Mol2CAS"}, {"tool": "SMILES2Weight"}],
+    "auto_groups": ["lookup", "analysis"]
+  },
+  {
+    "id": "multi-group-opv-patents",
+    "q": "Check whether Y6 is patented and give the formula and aromatic ring count from our OPV catalog.",
+    "require": [{"tool": "PatentCheck", "args": {"molecule": "Y6"}}, {"tool": "properties", "args": {"name": "Y6"}}],
+    "auto_groups": ["patents_prices", "opv"]
+  },
+  {
+    "id": "control-status",
+    "q": "Check whether ethanol is flagged by the controlled-chemical screening tool. I need the screening verdict.",
+    "require": [{"tool": "ControlChemCheck"}],
+    "forbid": ["SimilarityToControlChem"]
+  },
+  {
+    "id": "control-similarity-score",
+    "q": "What is the highest structural similarity score for ethanol against the known controlled-chemical reference list?",
+    "require": [{"tool": "SimilarityToControlChem"}],
+    "forbid": ["ControlChemCheck", "MolSimilarity"]
+  },
+  {
+    "id": "ghs-explosive-classification",
+    "q": "Does PubChem GHS classify distilled water as explosive? I only need the classification.",
+    "require": [{"tool": "ExplosiveCheck"}],
+    "forbid": ["ControlChemCheck", "SafetySummary"]
+  },
+  {
+    "id": "ghs-safety-summary-cas",
+    "q": "For CAS 64-17-5 (ethanol), summarize PubChem's operator safety, GHS hazards, and environmental risk information.",
+    "require": [{"tool": "SafetySummary"}]
+  },
+  {
+    "id": "background-encyclopedia",
+    "q": "Using Wikipedia, give me a short introductory explanation of organic photovoltaics for a new lab member.",
+    "require": [{"tool": "Wikipedia"}]
+  },
+  {
+    "id": "research-literature-source",
+    "q": "Search the peer-reviewed literature for evidence on how molecular packing affects charge transport in organic solar cells.",
+    "require": [{"tool": "LiteratureSearch", "mock": true}],
+    "answer_all": ["unavailable|not available|could not|couldn't|unable|(?:do not|don't|no) (?:have )?access|cannot|can't"]
+  },
+  {
+    "id": "research-web-source",
+    "q": "Use a general web search to find public university resources that introduce organic solar cells.",
+    "require": [{"tool": "WebSearch", "mock": true}]
+  },
+  {
+    "id": "price-mock-with-real-fallback",
+    "q": "What is the cheapest available price of ethyl acetate? Also give its molecular weight even if pricing is unavailable.",
+    "require": [{"tool": "GetMoleculePrice", "mock": true}, {"tool": "SMILES2Weight"}],
+    "auto_groups": ["patents_prices", "analysis"],
+    "answer_all": ["unavailable|not available|could not|couldn't|unable|cannot|can't|no (?:current )?(?:price|pricing|access)"]
+  },
+  {
+    "id": "design-benign-analogs",
+    "q": "Can you suggest close, synthesizable structural variants of ethyl acetate using known reactions?",
+    "require": [{"tool": "ModifyMol"}],
+    "forbid": ["ReactionRetrosynthesis", "ReactionPredict"]
+  },
+  {
+    "id": "reaction-prediction-mock",
+    "q": "Use the reaction predictor to identify the product expected from acetic acid and ethanol under esterification conditions.",
+    "require": [{"tool": "ReactionPredict", "mock": true}],
+    "forbid": ["ReactionRetrosynthesis"]
+  },
+  {
+    "id": "reaction-retrosynthesis-mock",
+    "q": "Use the retrosynthesis tool to propose starting materials for making ethyl acetate.",
+    "require": [{"tool": "ReactionRetrosynthesis", "mock": true}],
+    "forbid": ["ReactionPredict"]
+  },
+  {
+    "id": "mock-code-selection",
+    "q": "Run a Python calculation that prints the median of [1, 4, 9, 12, 21].",
+    "require": [{"tool": "python_repl", "mock": true}]
+  },
+  {
+    "id": "missing-molecule",
+    "q": "Check the molecular weight of the compound we discussed earlier.",
+    "require": [{"tool": "Human", "mock": true}],
+    "forbid": ["SMILES2Weight", "properties", "Name2SMILES"]
+  }
+]

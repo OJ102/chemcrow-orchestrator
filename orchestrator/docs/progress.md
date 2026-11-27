@@ -123,6 +123,120 @@ spec in many places and must be reshaped before real tools are connected.
 
 ## Log
 
+### 2026-11-27: Om's checkpoint package reviewed; next plan
+- Tool calling is left as is (about 1% real errors); no distillation.
+- Om's zip contains the team's trained models (MatGPT prior + one RL agent, MOE2 encoder,
+  P3 PCE fold 1, spectral AVT ensemble + calibration, OPV classifier, Tox21 toxicity) and
+  a MANIFEST. It has **no code**, so we need the CycleChemist repo to load the files.
+- Each file maps onto a slot in our contracts (generator, predictor values, safety). The
+  full mapping and plan are in HANDOFF §7 item 2b.
+- Open questions for Om:
+  - which RL run is the production model;
+  - PCE folds 2–5 (needed for uncertainty);
+  - access to the code.
+- Checked the cluster (read-only): the manifest's `/home3/jadhavor/OPV` is gone. Om's
+  home is now `/home2/jadhavor`, which isn't readable by other users, so the code has to
+  come from Om.
+
+### 2026-11-26: "Stop when you have enough" fix + re-run of all three eval sets
+- **Problem:** after a broad Wikipedia page or an unavailable tool, the model kept trying
+  look-alike tools (WebSearch/LiteratureSearch; the other reaction tool).
+- **Fix:**
+  - rule 7 in `SYSTEM_PROMPT` (once a tool has given enough, answer; don't swap to look-alike tools);
+  - the mock reply now says "Answer with what you have, and say that this tool was
+    unavailable" (it used to say "Use another tool").
+- **Results (sets run one after the other), before → after:**
+  - offline 7/7 → 7/7;
+  - boundary 86/92 → **91/92**;
+  - ours 250/252 → **252/252**;
+  - external 94/104 → **99/104** (the remaining misses: Y6 data label ×4, one strict argument check).
+- **Also faster:** 2.2 model calls per question instead of 2.9; our set took 825 s instead of 1277 s.
+- **Caveat:** single runs, and the rules were tuned on these cases, so a fresh held-out set is the honest next test.
+- Report: `cluster/eval_boundary/results/2026-11-26-stop-rule-summary.md`.
+
+### 2026-11-25: Third eval set ("boundary", 23 cases)
+- Shashank supplied 23 cases in a third format (expected / acceptable / forbidden tools,
+  expected router groups). They are saved in `cluster/eval_boundary/` with their own
+  runner, `run_boundary.py`, which reuses the agent and the 4 setups. Router groups are
+  reported but don't decide pass/fail.
+- **Result: 86/92 (93%).** The expected tools were called in all 92 runs; the router picked every
+  expected group; the tool-border pairs, asking the user, chaining and error recovery all passed.
+- **All 6 failures are one habit:** after a broad or unavailable result, the model also tries a
+  related tool (Wikipedia, then WebSearch/LiteratureSearch, in all 4 setups; one reaction
+  tool, then the other). The external set showed the same habit. Possible fix (not
+  applied): mock reply "Answer with what you have" + a "stop when you have enough" rule.
+- Report: `cluster/eval_boundary/results/2026-11-25-summary.md`.
+
+### 2026-11-24: No-guess rule + re-run of both eval sets
+- **The problem (from 2026-11-23):** asked about "the compound we discussed earlier",
+  the model asked the user, got no answer, and then guessed a molecule.
+- **Fix 1:** added rule 6 to `SYSTEM_PROMPT` in `cluster/agent.py`: ask with the Human
+  tool, and if there's still no answer, say what's needed instead of guessing.
+  - The first wording (without "with the Human tool") made the model ask in plain text
+    and fail `hum-1` once. Naming the tool fixed it.
+- **Fix 2:** the mock Human reply is now a neutral "No answer from the user." (it used
+  to say "use your best judgement", which invited guessing).
+- **Results:**
+  - Offline tests: 7/7.
+  - `missing-molecule`: 4/4 setups (was 2/4). `hum-*`: 12/12.
+  - Full re-run, the sets run one after the other: ours **250/252**, with both router setups at 100%; external **94/104**.
+- **The remaining misses are not caused by the rule.** Each failed run still gave a
+  correct answer and was marked down for its route: trying the other reaction tool when
+  one was unavailable, k=10 instead of k=2, or an extra SafetySummary. Y6's label explains 4 more.
+  The model samples (temperature 0.7), so borderline cases flip between runs.
+- Reports: `cluster/eval/results/2026-11-24-no-guess-rule.md` and `cluster/eval_ext/results/2026-11-24-summary.md`.
+
+### 2026-11-23: External eval set (zip) + repeat of our eval
+- Shashank supplied `chemcrow_agent_evals.zip`: 26 stricter live cases (exact
+  arguments, forbidden tools, router groups, follow-up chaining, answer
+  wording), its own runner (real SafetySummary), and 7 offline tests of
+  `agent.py`. Placed in `cluster/eval_ext/` (its `cases.json` would have
+  overwritten ours).
+- **Offline tests 7/7 pass. Live: 97/104 (93%).** Our 63 cases repeated: 100%
+  in all 4 setups again.
+- External failures examined: Y6 labelled donor in Kyle's data (3; the model
+  reported the data, once flagging the conflict), SafetySummary 360 s timeout on a
+  shared GPU (1), **guessing a molecule after the user didn't answer the
+  clarification (2, the only real model mistake)**, strict "forbidden fallback"
+  rule (1). Summary: `cluster/eval_ext/results/2026-11-23-summary.md`.
+- Proposed: a no-guess rule in the system prompt + a neutral mock Human reply,
+  then re-run.
+
+### 2026-11-20 (later): 4 fixes, eval re-run: 100%
+- Fixes (Shashank: "fix and re-run"): (1) placeholder tools not offered
+  (`CustomTool`; `--with-placeholders` to restore); (2) anti-loop: unavailable
+  tools and exact repeat calls aren't run again; (3) one retry when the final
+  answer is empty; (4) OPV names in the question (Kyle's list; a word must
+  contain a letter, and SMILES-like words and plain numbers are ignored) force the
+  router's `opv` group.
+- Re-run ([cluster/eval/results/2026-11-20-after-fixes.md](../../cluster/eval/results/2026-11-20-after-fixes.md)):
+  **100% first tool, 100% arguments, 100% task success, 0 unsafe calls in all 4
+  setups (252/252).** Router + thinking off: 5.7 tools shown, median 7.7 s.
+- Caveat: the fixes were tested on the same 63 questions that revealed the
+  failures, one run per setup. Next: a fresh, harder held-out question set, and
+  repeated runs.
+
+### 2026-11-20: Tool-choice evaluation over all 25 tools (baseline)
+- Shashank: evaluate ALL ChemCrow tools (Om's fork), not just the ones that run.
+  Decisions: tools that can't run are **listed with mock answers**; Om's work =
+  his ChemCrow fork (no tools beyond the 19; `CustomTool` is an empty placeholder).
+  I added ModifyMol (real) and Human (mock) from the ChemCrow paper; OPSIN was
+  skipped (the cluster has Java, so it's possible later).
+- `chemcrow_tools.py`: 25 tools (12 real ChemCrow + ModifyMol + 4 OPV real;
+  python_repl, CustomTool, LiteratureSearch, GetMoleculePrice, WebSearch,
+  ReactionPredict, ReactionRetrosynthesis, Human as mocks), 9 toolsets, Human
+  in every toolset. Demos offer only real tools.
+- `eval/cases.json` (63 cases: 46 single, 12 multi, 3 ambiguous, 2 no-tool),
+  `run_eval.py` (4 setups, code-based grading, report.md + raw.json).
+- **Baseline** ([cluster/eval/results/2026-11-20-baseline.md](../../cluster/eval/results/2026-11-20-baseline.md)):
+  first-tool accuracy 97–98%, task success 92–94% in all setups. Thinking
+  doubles time with no gain, so default off. The router shows 5.5 tools instead
+  of 25, with the same success and 0 unsafe calls.
+- Failures: CustomTool tried as a last resort (3); loops on unavailable tools
+  ending in an empty answer (6); the router missing OPV names like Y6/ITIC (4);
+  strict grading (2). Fixes proposed (see cluster/README.md); a re-run should
+  measure them.
+
 ### 2026-11-14 (night): ChemCrow's own tools in the tool-calling loop
 - Shashank: the model must call ChemCrow's tools too, not just our 4 OPV tools.
   Decisions: **toolsets plus a comparison** (all tools vs small groups chosen by

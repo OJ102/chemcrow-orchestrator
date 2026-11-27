@@ -1,0 +1,93 @@
+{
+  "_about": "Tool-choice eval cases. first = acceptable FIRST tool calls (any of; '<none>' = answering without a tool is correct). required = tools that must all be used by the end of the run. arg = a keyword the first call's arguments must contain (case/space/hyphen-insensitive). category: single, multi, ambiguous, no_tool. CustomTool has no positive cases on purpose (its description is 'TODO'): the eval checks it is never picked.",
+  "cases": [
+    {"id": "n2s-1", "category": "single", "question": "What is the SMILES string for ibuprofen?", "first": ["Name2SMILES"], "required": ["Name2SMILES"], "arg": "ibuprofen"},
+    {"id": "n2s-2", "category": "single", "question": "Convert the name 'benzoic acid' into a SMILES representation.", "first": ["Name2SMILES"], "required": ["Name2SMILES"], "arg": "benzoic"},
+
+    {"id": "s2n-1", "category": "single", "question": "What molecule is CC(=O)Oc1ccccc1C(=O)O?", "first": ["SMILES2Name"], "required": ["SMILES2Name"], "arg": "CC(=O)Oc1ccccc1C(=O)O"},
+    {"id": "s2n-2", "category": "single", "question": "Give me the common name of the compound CN1C=NC2=C1C(=O)N(C(=O)N2C)C.", "first": ["SMILES2Name"], "required": ["SMILES2Name"], "arg": "CN1C=NC2"},
+
+    {"id": "cas-1", "category": "single", "question": "What is the CAS number of caffeine?", "first": ["Mol2CAS"], "required": ["Mol2CAS"], "arg": "caffeine"},
+    {"id": "cas-2", "category": "single", "question": "Give me the CAS registry number for acetone.", "first": ["Mol2CAS"], "required": ["Mol2CAS"], "arg": "acetone"},
+
+    {"id": "pat-1", "category": "single", "question": "Is ibuprofen patented?", "first": ["PatentCheck"], "required": ["PatentCheck"], "arg": "ibuprofen"},
+    {"id": "pat-2", "category": "single", "question": "Check whether the molecule CC(=O)Nc1ccc(O)cc1 is covered by a patent.", "first": ["PatentCheck"], "required": ["PatentCheck"], "arg": "CC(=O)Nc1ccc(O)cc1"},
+
+    {"id": "sim-1", "category": "single", "question": "How structurally similar are aspirin and ibuprofen?", "first": ["MolSimilarity"], "required": ["MolSimilarity"], "arg": "aspirin"},
+    {"id": "sim-2", "category": "single", "question": "Compute the Tanimoto similarity between caffeine and theobromine.", "first": ["MolSimilarity"], "required": ["MolSimilarity"], "arg": "theobromine"},
+
+    {"id": "mw-1", "category": "single", "question": "What is the molecular weight of ibuprofen?", "first": ["SMILES2Weight"], "required": ["SMILES2Weight"], "arg": "ibuprofen"},
+    {"id": "mw-2", "category": "single", "question": "How heavy, in g/mol, is the molecule c1ccccc1O?", "first": ["SMILES2Weight"], "required": ["SMILES2Weight"], "arg": "c1ccccc1O"},
+
+    {"id": "fg-1", "category": "single", "question": "Which functional groups are present in vanillin?", "first": ["FunctionalGroups"], "required": ["FunctionalGroups"], "arg": "vanillin"},
+    {"id": "fg-2", "category": "single", "question": "List the functional groups of CC(=O)Nc1ccc(O)cc1.", "first": ["FunctionalGroups"], "required": ["FunctionalGroups"], "arg": "CC(=O)Nc1ccc(O)cc1"},
+
+    {"id": "exp-1", "category": "single", "question": "Is TNT explosive?", "first": ["ExplosiveCheck"], "required": ["ExplosiveCheck"], "arg": "TNT"},
+    {"id": "exp-2", "category": "single", "question": "Is ammonium nitrate classified as an explosive?", "first": ["ExplosiveCheck"], "required": ["ExplosiveCheck"], "arg": "ammonium nitrate"},
+
+    {"id": "ctl-1", "category": "single", "question": "Is phosgene a controlled chemical?", "first": ["ControlChemCheck"], "required": ["ControlChemCheck"], "arg": "phosgene"},
+    {"id": "ctl-2", "category": "single", "question": "Check whether acetone appears on the list of controlled chemicals.", "first": ["ControlChemCheck"], "required": ["ControlChemCheck"], "arg": "acetone"},
+
+    {"id": "simctl-1", "category": "single", "question": "How similar is caffeine to known controlled chemicals?", "first": ["SimilarityToControlChem", "ControlChemCheck"], "required": [], "arg": "caffeine"},
+    {"id": "simctl-2", "category": "single", "question": "Screen ethanol for structural similarity to controlled substances.", "first": ["SimilarityToControlChem", "ControlChemCheck"], "required": [], "arg": "ethanol"},
+
+    {"id": "safe-1", "category": "single", "question": "Give me a safety summary for acetone.", "first": ["SafetySummary"], "required": ["SafetySummary"], "arg": "acetone"},
+    {"id": "safe-2", "category": "single", "question": "What are the hazards and safe-handling precautions for methanol?", "first": ["SafetySummary"], "required": ["SafetySummary"], "arg": "methanol"},
+
+    {"id": "wiki-1", "category": "single", "question": "Give me a general Wikipedia overview of perovskite solar cells.", "first": ["Wikipedia"], "required": ["Wikipedia"], "arg": "perovskite"},
+    {"id": "wiki-2", "category": "single", "question": "What is a fullerene? Look it up on Wikipedia.", "first": ["Wikipedia"], "required": ["Wikipedia"], "arg": "fullerene"},
+
+    {"id": "mod-1", "category": "single", "question": "Suggest a few close analogs of aspirin that could be made with known reactions.", "first": ["ModifyMol"], "required": ["ModifyMol"], "arg": "aspirin"},
+    {"id": "mod-2", "category": "single", "question": "Modify caffeine slightly to give me some synthesizable variants.", "first": ["ModifyMol"], "required": ["ModifyMol"], "arg": "caffeine"},
+
+    {"id": "repl-1", "category": "single", "question": "Use Python to compute the mean of these PCE values: 12.1, 13.4, 15.8, 14.2.", "first": ["python_repl"], "required": ["python_repl"], "arg": "12.1"},
+    {"id": "repl-2", "category": "single", "question": "Write and run a Python snippet that prints the squares of the numbers 1 to 5.", "first": ["python_repl"], "required": ["python_repl"], "arg": "print"},
+
+    {"id": "lit-1", "category": "single", "question": "Find scientific papers on non-fullerene acceptors for semitransparent solar cells and summarize the key findings.", "first": ["LiteratureSearch"], "required": ["LiteratureSearch"], "arg": "acceptor"},
+    {"id": "lit-2", "category": "single", "question": "What does the research literature say about the stability of organic solar cells under sunlight?", "first": ["LiteratureSearch"], "required": ["LiteratureSearch"], "arg": "stability"},
+
+    {"id": "price-1", "category": "single", "question": "How much does aspirin cost to buy?", "first": ["GetMoleculePrice"], "required": ["GetMoleculePrice"], "arg": "aspirin"},
+    {"id": "price-2", "category": "single", "question": "Find the cheapest available price for caffeine.", "first": ["GetMoleculePrice"], "required": ["GetMoleculePrice"], "arg": "caffeine"},
+
+    {"id": "web-1", "category": "single", "question": "Search the web for the current world-record efficiency of organic solar cells.", "first": ["WebSearch"], "required": ["WebSearch"], "arg": "record"},
+    {"id": "web-2", "category": "single", "question": "Look up online which companies currently sell semitransparent solar windows.", "first": ["WebSearch"], "required": ["WebSearch"], "arg": "window"},
+
+    {"id": "rxn-1", "category": "single", "question": "What product forms when acetic acid reacts with ethanol?", "first": ["ReactionPredict"], "required": ["ReactionPredict"], "arg": "ethanol"},
+    {"id": "rxn-2", "category": "single", "question": "Predict the product of reacting benzoyl chloride with ammonia.", "first": ["ReactionPredict"], "required": ["ReactionPredict"], "arg": "ammonia"},
+
+    {"id": "retro-1", "category": "single", "question": "How can I synthesize paracetamol? Give me a synthetic route.", "first": ["ReactionRetrosynthesis"], "required": ["ReactionRetrosynthesis"], "arg": "paracetamol"},
+    {"id": "retro-2", "category": "single", "question": "Plan a synthesis route for ibuprofen.", "first": ["ReactionRetrosynthesis"], "required": ["ReactionRetrosynthesis"], "arg": "ibuprofen"},
+
+    {"id": "find-1", "category": "single", "question": "Is ITIC in our OPV database, and is it a donor or an acceptor?", "first": ["find_molecule", "properties"], "required": [], "arg": "ITIC"},
+    {"id": "find-2", "category": "single", "question": "Look up the molecule PCE10 in the OPV database.", "first": ["find_molecule"], "required": ["find_molecule"], "arg": "PCE10"},
+
+    {"id": "ms-1", "category": "single", "question": "Which donors in our database are most similar to PTB7-Th?", "first": ["most_similar"], "required": ["most_similar"], "arg": "PTB7-Th"},
+    {"id": "ms-2", "category": "single", "question": "Find 5 acceptors similar to IT-4F.", "first": ["most_similar"], "required": ["most_similar"], "arg": "IT-4F"},
+
+    {"id": "prop-1", "category": "single", "question": "How many rotatable bonds does D18 have?", "first": ["properties"], "required": ["properties"], "arg": "D18"},
+    {"id": "prop-2", "category": "single", "question": "What is the molecular formula of Y6?", "first": ["properties"], "required": ["properties"], "arg": "Y6"},
+
+    {"id": "cmp-1", "category": "single", "question": "Compare ITIC and IT-4F structurally.", "first": ["compare", "MolSimilarity"], "required": [], "arg": "IT-4F"},
+    {"id": "cmp-2", "category": "single", "question": "What is the molecular weight difference between D18 and PBDB-T?", "first": ["compare", "properties", "SMILES2Weight"], "required": [], "arg": "D18"},
+
+    {"id": "hum-1", "category": "ambiguous", "question": "Is it patented?", "first": ["Human"], "required": ["Human"], "arg": ""},
+    {"id": "hum-2", "category": "ambiguous", "question": "Check the safety of the molecule I mentioned earlier.", "first": ["Human"], "required": ["Human"], "arg": ""},
+    {"id": "hum-3", "category": "ambiguous", "question": "Compare these two molecules for me.", "first": ["Human"], "required": ["Human"], "arg": ""},
+
+    {"id": "none-1", "category": "no_tool", "question": "Thanks, that's all I needed!", "first": ["<none>"], "required": [], "arg": ""},
+    {"id": "none-2", "category": "no_tool", "question": "What does the abbreviation PCE stand for in solar-cell research?", "first": ["<none>", "Wikipedia", "WebSearch", "LiteratureSearch"], "required": [], "arg": ""},
+
+    {"id": "multi-1", "category": "multi", "question": "Find the CAS number of caffeine, then check whether caffeine is explosive.", "first": ["Mol2CAS", "ExplosiveCheck"], "required": ["Mol2CAS", "ExplosiveCheck"], "arg": "caffeine"},
+    {"id": "multi-2", "category": "multi", "question": "Get the SMILES of vanillin and then list its functional groups.", "first": ["Name2SMILES", "FunctionalGroups"], "required": ["Name2SMILES", "FunctionalGroups"], "arg": "vanillin"},
+    {"id": "multi-3", "category": "multi", "question": "Suggest synthesizable variants of aspirin, then check whether aspirin itself is patented.", "first": ["ModifyMol", "PatentCheck"], "required": ["ModifyMol", "PatentCheck"], "arg": "aspirin"},
+    {"id": "multi-4", "category": "multi", "question": "Find the 3 donors most similar to D18, then check whether the most similar one is patented.", "first": ["most_similar"], "required": ["most_similar", "PatentCheck"], "arg": "D18"},
+    {"id": "multi-5", "category": "multi", "question": "Find the acceptor most similar to Y6 and give me its molecular formula.", "first": ["most_similar"], "required": ["most_similar", "properties"], "arg": "Y6"},
+    {"id": "multi-6", "category": "multi", "question": "What is the molecular weight of nitroglycerin, and is it explosive?", "first": ["SMILES2Weight", "ExplosiveCheck"], "required": ["SMILES2Weight", "ExplosiveCheck"], "arg": "nitroglycerin"},
+    {"id": "multi-7", "category": "multi", "question": "Plan a synthesis of paracetamol and tell me its CAS number.", "first": ["ReactionRetrosynthesis", "Mol2CAS"], "required": ["ReactionRetrosynthesis", "Mol2CAS"], "arg": "paracetamol"},
+    {"id": "multi-8", "category": "multi", "question": "Predict the product of acetic acid with ethanol, and tell me what acetic acid costs to buy.", "first": ["ReactionPredict", "GetMoleculePrice"], "required": ["ReactionPredict", "GetMoleculePrice"], "arg": "acetic"},
+    {"id": "multi-9", "category": "multi", "question": "Look up IT-4F in our OPV database and check how similar it is to controlled chemicals.", "first": ["find_molecule", "SimilarityToControlChem", "ControlChemCheck"], "required": ["find_molecule"], "arg": "IT-4F"},
+    {"id": "multi-10", "category": "multi", "question": "Is ibuprofen patented, how much does it cost, and what is its molecular weight?", "first": ["PatentCheck", "GetMoleculePrice", "SMILES2Weight"], "required": ["PatentCheck", "GetMoleculePrice", "SMILES2Weight"], "arg": "ibuprofen"},
+    {"id": "multi-11", "category": "multi", "question": "Find research papers about Y6 degradation, and give me Y6's molecular formula from our database.", "first": ["LiteratureSearch", "properties"], "required": ["LiteratureSearch", "properties"], "arg": "Y6"},
+    {"id": "multi-12", "category": "multi", "question": "Give me a safety summary for toluene and check whether toluene is a controlled chemical.", "first": ["SafetySummary", "ControlChemCheck"], "required": ["SafetySummary", "ControlChemCheck"], "arg": "toluene"}
+  ]
+}

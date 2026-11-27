@@ -193,8 +193,24 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
    works** (`cluster/agent.py` + 4 real tools over Kyle's molecules in
    `cluster/opv_tools.py`; results feed into the next call; demo-ready), and
    **with 12 of ChemCrow's own tools** (`cluster/chemcrow_tools.py`, toolsets +
-   router, `--compare`; 2 PubChem-rename bugs fixed in `chemcrow/`). How-to:
-   [cluster/README.md](../../cluster/README.md). **Next: the tool-choice eval.**
+   router, `--compare`; 2 PubChem-rename bugs fixed in `chemcrow/`). **Tool-choice
+   eval done 2026-11-20** over all 25 tools (`run_eval.py`, 63 cases x 4 setups):
+   97–98% first-tool accuracy, 92–94% task success; thinking off and router
+   recommended. **4 fixes applied** (no placeholder tools, anti-loop,
+   empty-answer retry, OPV names → opv group): re-run **100% in all 4 setups**
+   (same 63 questions). How-to and results: [cluster/README.md](../../cluster/README.md).
+   Repeated 2026-11-23: 100% again. **External eval set** (`cluster/eval_ext/`,
+   26 stricter cases + 7 offline tests): offline 7/7, live 97/104; the only real
+   mistake is guessing a molecule when the user doesn't answer a clarification.
+   **Done 2026-11-24:** rule 6 (ask with the Human tool; never guess) + neutral mock
+   Human reply. missing-molecule 4/4, hum-* 12/12; full re-run ours 250/252, external
+   94/104. The remaining misses are strict route checks with correct answers, plus Y6's
+   data label (see cluster/eval_ext/results/2026-11-24-summary.md). Not committed yet.
+   2026-11-25: third set, `cluster/eval_boundary/` (23 cases): 86/92. Every failure is the
+   model trying an extra related tool after a broad or unavailable result.
+   2026-11-26: rule 7 ("stop when you have enough") + mock reply "Answer with what you
+   have" → boundary 91/92, ours 252/252, external 99/104 (Y6 label ×4 + 1 strict).
+   Not committed yet. Possible next: a fresh held-out question set; average 2–3 runs per set.
    Original plan, for the
    ChemCrow tool-calling eval. Shashank's order (2026-11-02, MCP step dropped
    2026-11-06): (a) set up our GPUs, (b) serve the local model, (c) sequential
@@ -208,6 +224,39 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
      output for tool calls, very few tools per step, fixed sequences in code,
      short prompts with examples, low temperature, capped retries, and an
      eval to measure what actually helps.
+   **2026-11-27: tool calling is good enough (~1% real errors); leave it.** Not doing
+   distillation.
+2b. **Om's checkpoint package** (`Downloads\wetransfer_checkpoint_package_2026-11-05_2203.zip`,
+   packaged 2026-08-10 from `/home3/jadhavor/OPV`): the team's **trained model files only, no
+   code**. Read `MANIFEST.txt` in it. What each file fills:
+   - `matgpt/pretrain_prior` + `rl_finetuned_agent/donor_Y6_toxicity_full_run2_step500.pt`
+     → the **generator slot** (MatGPT; the RL one makes donors for Y6 with a toxicity gate).
+     The manifest says this RL run is **unverified as the production model**.
+   - `moe2_p3/moe2/homolumo_exp_model.pth`: the shared GATv2 encoder, needed by everything below
+     (and gives HOMO/LUMO) → `donor_homo_eV`, `acceptor_lumo_eV`.
+   - `moe2_p3/p3/PCE_model_fold1.pth` → `pce_percent`. **Only 1 of 5 folds**, so it gives no
+     uncertainty, and our gate treats None as untrustworthy.
+   - `moe2_p3/spectral_opv_v2/` (2 folds + calibration a=0.950, b=0.300) → AVT (from Φ_vis).
+     It must be passed explicitly (`--spectral_model_dir`), or the code silently uses another ensemble.
+   - `opvc/ovp_random_forest_model.pkl` → donor/acceptor classifier (`opv_likeness`; could
+     also settle the Y6 label question).
+   - `toxicity/toxicity_random_forest_models.pkl` → Tox21 toxicity screen (12 assays).
+   - `moe2` and `toxicity` came from side worktrees, not git (manifest warning).
+   Plan:
+   - (a) get the CycleChemist code + ONBOARDING.md, since the checkpoints can't be loaded without it;
+   - (b) ask Om which RL run is the production one, and for PCE folds 2–5;
+   - (c) make an inference venv on the cluster and smoke-test each model on Y6/PM6/D18;
+   - (d) write adapters that satisfy `CandidateGenerator` / `PropertyPredictor` (Φ_vis→AVT,
+     calibration, fold spread → uncertainty, LUE = AVT×PCE);
+   - (e) add a stub/real config switch;
+   - (f) run a real end-to-end run (donor for Y6);
+   - (g) optionally, expose the predictors as agent tools and add eval cases.
+   **Checked 2026-11-27 (read-only):** `/home3/jadhavor` no longer exists on our cluster
+   (`/home/jadhavor` is a link to it, now broken). Om's current home, `/home2/jadhavor`,
+   is private (`drwxr-x---`), so we can't read it. Om needs to share the CycleChemist code:
+   a git repo link (best), a copy in a shared place, or read access.
+   Agree with Jaxon/Arleen first who writes the adapters. Don't unpickle the files outside
+   the cluster venv.
 3. **Re-implement useful ChemCrow screens** (optional, later; overlaps with
    Jaxon's C3 validation and Nyla's C5 finalists) with structured results:
    controlled-chemical similarity (a hard stop), molecular similarity (for the

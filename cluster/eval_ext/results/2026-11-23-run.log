@@ -1,0 +1,108 @@
+all-no-think opv-catalog-identity fail Missing requested final-answer evidence: \bacceptor\b
+all-no-think opv-single-properties pass
+all-no-think opv-pair-similarity-and-weights pass
+all-no-think opv-rank-donors pass
+all-no-think opv-rank-then-inspect pass
+all-no-think opv-typo-recovery pass
+all-no-think generic-structural-similarity pass
+all-no-think generic-weight-by-name pass
+all-no-think generic-functional-groups-smiles pass
+all-no-think lookup-smiles-and-cas pass
+all-no-think lookup-common-name pass
+all-no-think multi-group-lookup-analysis pass
+all-no-think multi-group-opv-patents pass
+all-no-think control-status pass
+all-no-think control-similarity-score pass
+all-no-think ghs-explosive-classification pass
+all-no-think ghs-safety-summary-cas fail Call to SafetySummary returned an error or an unexpected mock status
+all-no-think background-encyclopedia pass
+all-no-think research-literature-source pass
+all-no-think research-web-source pass
+all-no-think price-mock-with-real-fallback pass
+all-no-think design-benign-analogs pass
+all-no-think reaction-prediction-mock pass
+all-no-think reaction-retrosynthesis-mock pass
+all-no-think mock-code-selection pass
+all-no-think missing-molecule pass
+all-no-think 24/26 passed, 2 failed checks, 0 run errors
+auto-no-think opv-catalog-identity fail Missing requested final-answer evidence: \bacceptor\b
+auto-no-think opv-single-properties pass
+auto-no-think opv-pair-similarity-and-weights pass
+auto-no-think opv-rank-donors pass
+auto-no-think opv-rank-then-inspect pass
+auto-no-think opv-typo-recovery pass
+auto-no-think generic-structural-similarity pass
+auto-no-think generic-weight-by-name pass
+auto-no-think generic-functional-groups-smiles pass
+auto-no-think lookup-smiles-and-cas pass
+auto-no-think lookup-common-name pass
+auto-no-think multi-group-lookup-analysis pass
+auto-no-think multi-group-opv-patents pass
+auto-no-think control-status pass
+auto-no-think control-similarity-score pass
+auto-no-think ghs-explosive-classification pass
+auto-no-think ghs-safety-summary-cas pass
+auto-no-think background-encyclopedia pass
+auto-no-think research-literature-source pass
+auto-no-think research-web-source pass
+auto-no-think price-mock-with-real-fallback pass
+auto-no-think design-benign-analogs pass
+auto-no-think reaction-prediction-mock pass
+auto-no-think reaction-retrosynthesis-mock pass
+auto-no-think mock-code-selection pass
+auto-no-think missing-molecule fail Unexpected tool choice: SMILES2Weight
+auto-no-think 24/26 passed, 2 failed checks, 0 run errors
+all-think opv-catalog-identity fail Missing requested final-answer evidence: \bacceptor\b
+all-think opv-single-properties pass
+all-think opv-pair-similarity-and-weights pass
+all-think opv-rank-donors pass
+all-think opv-rank-then-inspect pass
+all-think opv-typo-recovery pass
+all-think generic-structural-similarity pass
+all-think generic-weight-by-name pass
+all-think generic-functional-groups-smiles pass
+all-think lookup-smiles-and-cas pass
+all-think lookup-common-name pass
+all-think multi-group-lookup-analysis pass
+all-think multi-group-opv-patents pass
+all-think control-status pass
+all-think control-similarity-score pass
+all-think ghs-explosive-classification pass
+all-think ghs-safety-summary-cas pass
+all-think background-encyclopedia pass
+all-think research-literature-source pass
+all-think research-web-source pass
+all-think price-mock-with-real-fallback pass
+all-think design-benign-analogs pass
+all-think reaction-prediction-mock pass
+all-think reaction-retrosynthesis-mock pass
+all-think mock-code-selection pass
+all-think missing-molecule fail Unexpected tool choice: properties
+all-think 24/26 passed, 2 failed checks, 0 run errors
+auto-think opv-catalog-identity pass
+auto-think opv-single-properties pass
+auto-think opv-pair-similarity-and-weights pass
+auto-think opv-rank-donors pass
+auto-think opv-rank-then-inspect pass
+auto-think opv-typo-recovery pass
+auto-think generic-structural-similarity pass
+auto-think generic-weight-by-name pass
+auto-think generic-functional-groups-smiles pass
+auto-think lookup-smiles-and-cas pass
+auto-think lookup-common-name pass
+auto-think multi-group-lookup-analysis pass
+auto-think multi-group-opv-patents pass
+auto-think control-status pass
+auto-think control-similarity-score pass
+auto-think ghs-explosive-classification pass
+auto-think ghs-safety-summary-cas pass
+auto-think background-encyclopedia pass
+auto-think research-literature-source pass
+auto-think research-web-source pass
+auto-think price-mock-with-real-fallback pass
+auto-think design-benign-analogs pass
+auto-think reaction-prediction-mock fail Unexpected tool choice: ReactionRetrosynthesis
+auto-think reaction-retrosynthesis-mock pass
+auto-think mock-code-selection pass
+auto-think missing-molecule pass
+auto-think 25/26 passed, 1 failed checks, 0 run errors

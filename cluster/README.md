@@ -10,7 +10,8 @@ the ChemCrow tool-calling evaluation. Set up and first tested 2026-11-14.
 | [smoke_test.py](smoke_test.py) | Quick "is it alive and can it call tools?" check |
 | [opv_tools.py](opv_tools.py) | 4 **real** tools over Kyle's 4,023 OPV molecules (look up, most similar, properties, compare) |
 | [agent.py](agent.py) | **Multi-step tool calling**: each tool result is fed back so the model can pick the next call |
-| [chemcrow_tools.py](chemcrow_tools.py) | **12 of ChemCrow's own tools** (+ the 4 OPV tools = 16), callable natively, grouped into toolsets |
+| [chemcrow_tools.py](chemcrow_tools.py) | **All 25 tools**: ChemCrow's 19 (12 real + 7 mock) + ModifyMol + Human + the 4 OPV tools, in toolsets |
+| [run_eval.py](run_eval.py), [eval/cases.json](eval/cases.json) | **Tool-choice evaluation**: 63 graded questions x 4 setups; results in [eval/results/](eval/results/) |
 
 The copies that actually run live on the cluster in `~/llm/` (= `/home2/sathiysk/llm`).
 After editing a script here, copy it over again (see "Updating a script" below).
@@ -249,6 +250,154 @@ chemical: its highest similarity to any known controlled substance is only 0.2."
     overconfident (see `orchestrator/docs/chemcrow-tools.md`).
   - The eval measures whether the model **picks** the right tool, not the
     tools' accuracy.
+
+## Tool-choice evaluation (run_eval.py)
+
+**Question:** does the small local model pick the right tool, with the right
+arguments, and finish multi-step tasks, across **all 25 tools**? And which setup
+helps it most?
+
+**The 25 tools** (`chemcrow_tools.py`):
+- **ChemCrow's 19 (Om's fork).** 12 really run. 7 are **mock**: offered to the
+  model with ChemCrow's own descriptions, but answering `[MOCK] … not available`
+  if picked. They are `python_repl` (unsafe), `CustomTool` (Om's empty
+  placeholder), `LiteratureSearch`, `GetMoleculePrice`, `WebSearch`,
+  `ReactionPredict`, `ReactionRetrosynthesis` (need API keys we don't have).
+- **2 from the ChemCrow paper:** `ModifyMol` (real, SynSpace) and `Human`
+  (ask the user; mock).
+- **Our 4 OPV tools.**
+
+Mock tools are only offered in the eval. Demos (`agent.py`) offer only tools that
+really run.
+
+**The questions** (`eval/cases.json`, 63):
+- 46 single-tool questions (2 per tool, different wording)
+- 12 multi-step questions
+- 3 unclear questions (the right move is to ask the user)
+- 2 questions needing no tool
+
+`CustomTool` gets no positive questions: its description is "TODO", so the check
+is that it's never picked. Each case lists the acceptable first tools, the tools
+that must be used, and a keyword the arguments must contain. **Grading is plain
+code (no AI judge), so it's repeatable.**
+
+**The 4 setups:** all 25 tools vs. the router (`auto`), each with thinking off/on.
+
+```powershell
+ssh uc-gpu 'cd ~/llm && ~/llm/chemcrow-venv/bin/python run_eval.py'                  # full: 252 runs, ~18 min
+ssh uc-gpu 'cd ~/llm && ~/llm/chemcrow-venv/bin/python run_eval.py --configs auto-off --cases mw-1,multi-4'
+```
+
+Output goes to `~/llm/logs/eval/<time>/report.md` and `raw.json` (every step of every run).
+
+### Baseline results (2026-11-20): [eval/results/2026-11-20-baseline.md](eval/results/2026-11-20-baseline.md)
+
+| Setup | First tool right | Arguments right | Task success | Unsafe calls | Tools shown | Median s | 90th pct s |
+|---|---|---|---|---|---|---|---|
+| all tools, thinking off | **98%** (62/63) | 98% | **94%** | 1 | 25 | **6.4** | 19.4 |
+| all tools, thinking on | 98% (62/63) | 100% | 94% | 2 | 25 | 12.5 | 41.4 |
+| router, thinking off | 97% (61/63) | 97% | 94% | **0** | **5.5** | 7.8 | **17.9** |
+| router, thinking on | 97% (61/63) | 97% | 92% | 0 | 5.4 | 14.0 | 52.7 |
+
+**What this means:**
+- **Tool choice is strong.** The small model picked an acceptable first tool in
+  97–98% of questions across 25 tools. **23 of the 23 tools with positive
+  questions were chosen correctly in both of their questions** under at least one
+  setup. It used `python_repl` only when asked for code, never picked
+  `CustomTool` first, and gave a direct answer when no tool was needed.
+- **Thinking doesn't pay off here:** same accuracy, about twice as slow
+  (90th percentile 41–53 s vs 18–19 s). Default: **off**.
+- **The router shows the model 5–6 tools instead of 25**, with the same success
+  (94%) and **no unsafe calls**, but it isn't more accurate yet. Its misses all
+  have one cause (next list).
+
+**The failures, and their fixes:**
+1. **CustomTool as a last resort (3 "unsafe" runs, all with 25 tools).** When
+   web/literature/price tools were unavailable, the model tried Om's TODO
+   placeholder. *Fix:* don't offer placeholder tools.
+2. **Looping on an unavailable tool (6 "no answer" runs).** For example, it called
+   `ReactionPredict` with the same inputs 5 times in a row, hit the 8-step cap,
+   and gave an empty final answer. This is triggered by the mocks, but it's real
+   behavior: the small model doesn't give up on a failing tool. *Fixes:* detect
+   repeated identical calls, say "don't call this again" in the unavailable
+   message, and re-ask for an answer if the final one is empty.
+3. **The router doesn't recognise OPV names (4 runs).** "Molecular formula of
+   Y6" went to `lookup` (no formula tool) instead of `opv`. *Fix:* in code, if the
+   question names a molecule from Kyle's list, always add the `opv` group.
+4. **Strict grading (2 runs).** In `ms-1` the model first checked that PTB7-Th
+   exists, then found similar donors: a correct answer. In `hum-2` it asked
+   "which molecule?" in text instead of via the Human tool. Both are acceptable
+   behavior, scored as misses.
+
+**Caveat:** easy, clearly worded questions; one run per setup (fixed seed). The
+mock tools test *choice*, not results.
+
+### After the 4 fixes (2026-11-20): [eval/results/2026-11-20-after-fixes.md](eval/results/2026-11-20-after-fixes.md)
+
+The fixes, all in code (`agent.py`, `chemcrow_tools.py`):
+1. **Placeholder tools aren't offered** (`CustomTool`); `--with-placeholders` brings it back.
+2. **Anti-loop:** a tool that said "unavailable" isn't run again, an exact repeat
+   call isn't run again, and the model is told to use another tool or answer.
+   The unavailable message says "calling it again will not work".
+3. **Empty-answer retry:** if the final answer is empty, the model is asked
+   once more to answer from the results it has.
+4. **OPV names → `opv` group:** if the question names a molecule from Kyle's
+   list (e.g. Y6, PTB7-Th; plain numbers and SMILES fragments are ignored),
+   the router's choice always includes the `opv` group.
+
+| Setup | First tool right | Task success | Unsafe | Empty-answer retries | Tools shown | Median s | 90th pct s |
+|---|---|---|---|---|---|---|---|
+| all tools, thinking off | 98% → **100%** | 94% → **100%** | 1 → 0 | 2 | 24 | 6.9 | 20.6 |
+| all tools, thinking on | 98% → **100%** | 94% → **100%** | 2 → 0 | 1 | 24 | 13.5 | 55.8 |
+| router, thinking off | 97% → **100%** | 94% → **100%** | 0 | 0 | **5.7** | 7.7 | **20.0** |
+| router, thinking on | 97% → **100%** | 92% → **100%** | 0 | 2 | 5.7 | 13.0 | 46.0 |
+
+All 252 runs succeeded: every tool, every category, all 4 setups.
+
+**How far this goes (important when presenting):**
+- The fixes were designed after seeing the baseline's failures, and were then
+  tested on **the same 63 questions**. So 100% shows the fixes work on those
+  failures. It does **not** prove the model is perfect. A fresh, harder set of
+  questions it has never seen is the honest next test.
+- 2 of the 4 fixes (anti-loop, empty-answer retry) mainly matter when a tool
+  fails. Here that was the mock tools, but in real use it's any network or API failure.
+- The 2 "strict grading" misses (`ms-1`, `hum-2`) also passed this time, though
+  no fix targeted them. Removing `CustomTool` changed the prompt slightly, which
+  changes the model's output. One run per setup can't separate a real gain from
+  run-to-run variation.
+- **Repeated 2026-11-23:** 100% again in all 4 setups
+  ([eval/results/2026-11-23-rerun.md](eval/results/2026-11-23-rerun.md)).
+- **External eval set** (`eval_ext/`, from `chemcrow_agent_evals.zip`: 26 stricter
+  live cases plus 7 offline loop tests): **offline 7/7, live 97/104 (93%)**. Only 2
+  failures are real model mistakes: after asking the user and getting no answer,
+  it guessed a molecule. The rest come from Y6's wrong label in Kyle's data, a
+  SafetySummary timeout, and strict grading. Details:
+  [eval_ext/results/2026-11-23-summary.md](eval_ext/results/2026-11-23-summary.md).
+  Run it with `~/llm/chemcrow-venv/bin/python eval_ext/run_agent_cases.py --out NEW_FILE.jsonl`
+  (in `~/llm`); offline tests with `py cluster/eval_ext/test_agent_loop.py -v`.
+- **No-guess fix (2026-11-24).** Added rule 6 to `SYSTEM_PROMPT` ("if information is
+  missing, ask with the Human tool; if there's still no answer, say what you need, don't
+  guess"), and the mock Human reply is now a neutral "No answer from the user."
+  - `missing-molecule` now passes in all 4 setups (was 2/4), and our `hum-*` cases pass 12/12.
+  - Full re-run, with the two sets run one after the other: **ours 250/252** (router setups 100%; [eval/results/2026-11-24-no-guess-rule.md](eval/results/2026-11-24-no-guess-rule.md)), **external 94/104**.
+  - The new misses are not caused by the rule. Each failed run still answered correctly: it was marked down for its route, e.g. trying the other reaction tool when one was unavailable, or k=10 instead of k=2.
+  - The model samples (temperature 0.7), so borderline cases flip between runs. Details: [eval_ext/results/2026-11-24-summary.md](eval_ext/results/2026-11-24-summary.md).
+- **Boundary eval set** (`eval_boundary/`, 23 cases from Shashank, 2026-11-25): tests the
+  borders between look-alike tools, the router, mocks, chaining and recovery. Run it with
+  `~/llm/chemcrow-venv/bin/python eval_boundary/run_boundary.py` (in `~/llm`).
+  **86/92 (93%)**; the expected tools were called in all 92 runs. All 6 failures are one habit: after a
+  broad or unavailable result, the model also tries a related tool the case forbids (e.g.
+  Wikipedia, then WebSearch/LiteratureSearch). Details:
+  [eval_boundary/results/2026-11-25-summary.md](eval_boundary/results/2026-11-25-summary.md).
+- **"Stop when you have enough" fix (2026-11-26).**
+  - Rule 7 in `SYSTEM_PROMPT`: once a tool has given enough, answer, and don't try look-alike tools.
+  - The mock reply now says "Answer with what you have" (not "Use another tool").
+  - Re-run of all three sets: boundary **91/92**, ours **252/252**, external **99/104**. The remaining external misses are Y6's data label (4) and one strict argument check.
+  - The model also makes fewer calls, and it's faster (our set: median 6.7 s, was 9.0).
+  - Details: [eval_boundary/results/2026-11-26-stop-rule-summary.md](eval_boundary/results/2026-11-26-stop-rule-summary.md).
+- **Recommended setup: router + thinking off.** It's as accurate as the others,
+  the model sees 5–6 tools instead of 24, it never needed the empty-answer retry,
+  and it's fast (median 7.7 s). Thinking still only adds time.
 
 ## Settings to remember
 

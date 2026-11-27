@@ -51,7 +51,13 @@ Rules:
 2. Refer to molecules by NAME (as the user or a tool wrote it). Only use SMILES if no name exists.
 3. You may call tools several times. Use the results of earlier calls to choose the next call.
 4. If a tool returns an error, read it and call again with corrected arguments, or try another tool.
-5. When you have everything you need, answer in 1-3 sentences and include the results you used."""
+5. When you have everything you need, answer in 1-3 sentences and include the results you used.
+6. If the question is missing information (for example which molecule), ask the user with the Human tool. If they still do not give it, do not guess: say exactly what you need.
+7. Once a tool has given enough for a brief answer, answer. Do not search again with similar tools, and do not swap to a different tool than the one the user asked for."""
+# Rule 7 was added 2026-11-26: in the boundary and external evals the model got a broad
+# Wikipedia page (or an unavailable reaction tool) and kept trying look-alike tools.
+# Rule 6 was added 2026-11-24: in the external eval ("missing-molecule") the model asked
+# the user, got no useful answer, and then guessed a molecule. Guessing is worse than asking.
 
 # Demo questions. "expect" = tools a correct run should use (checked automatically).
 OPV_DEMO = [
@@ -94,6 +100,19 @@ def chat(messages, tools=None, tool_choice="auto", think=False):
         return json.load(response)["choices"][0]["message"]
 
 
+# Fix 3: sent when the model's final answer came back empty.
+FINAL_NUDGE = ("Answer my original question now in 1-3 sentences, using the tool results above. "
+               "If something could not be found or a tool was unavailable, say so plainly.")
+
+
+def _canonical(raw_args) -> str:
+    """Tool arguments in a fixed form (sorted keys), so identical calls compare equal."""
+    try:
+        return json.dumps(json.loads(raw_args or "{}"), sort_keys=True)
+    except (json.JSONDecodeError, TypeError):
+        return str(raw_args)
+
+
 def short(obj, limit=220):
     """Compact one-line JSON for printing (long results are cut with '...')."""
     text = json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
@@ -134,26 +153,34 @@ def run_tool(registry, error_cls, name, raw_args):
         return {"error": f"{name} failed: {type(err).__name__}: {err}"}, True
 
 
-def ask(question, kit, toolset="all", think=False, expect=()):
-    """Answer one question with the tool loop. Prints each step; returns a log dict."""
-    print(f"\nQUESTION: {question}")
+def ask(question, kit, toolset="all", think=False, expect=(), verbose=True):
+    """Answer one question with the tool loop. Prints each step (unless verbose=False); returns a log dict."""
+    say = print if verbose else (lambda *a, **k: None)  # quiet mode for the eval (many runs at once)
+    say(f"\nQUESTION: {question}")
     started = time.perf_counter()
     model_calls = tool_calls = errors = 0
+    chosen = None  # the router's choice, if the router is used
 
     # Which tools does the model see?
     if toolset == "auto":
         chosen = route(question, kit["toolsets"])
         model_calls += 1
-        names = [t for ts in chosen for t in kit["toolsets"][ts]["tools"]]
-        print(f"  router -> {chosen}  ({len(set(names))} tools)  [{time.perf_counter() - started:.1f}s]")
+        # Fix 4: a molecule from Kyle's OPV list is named -> always offer the opv group.
+        chosen += [g for g in kit.get("force_groups", lambda q: [])(question) if g not in chosen]
+        names = [t for ts in chosen for t in kit["toolsets"][ts]["tools"]] + kit.get("always", [])
+        say(f"  router -> {chosen}  [{time.perf_counter() - started:.1f}s]")
     elif toolset == "all":
         names = list(kit["schemas"])
     else:
-        names = [t for ts in toolset.split(",") for t in kit["toolsets"][ts]["tools"]]
-    tools = [kit["schemas"][n] for n in dict.fromkeys(names)]
+        names = [t for ts in toolset.split(",") for t in kit["toolsets"][ts]["tools"]] + kit.get("always", [])
+    # Only tools that are on offer (demos leave out the eval's mock tools).
+    tools = [kit["schemas"][n] for n in dict.fromkeys(names) if n in kit["schemas"]]
 
     messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": question}]
-    log = {"question": question, "toolset": toolset, "think": think, "tools_shown": len(tools), "steps": []}
+    log = {"question": question, "toolset": toolset, "think": think, "router": chosen,
+           "tools_shown": [t["function"]["name"] for t in tools], "steps": []}
+    seen = set()  # (tool, arguments) already run in this question: for the anti-loop check
+    unavailable = set()  # tools that answered "not available": not run again
     for step in range(1, MAX_STEPS + 1):
         last_chance = step == MAX_STEPS or errors >= MAX_ERRORS  # must answer now
         t0 = time.perf_counter()
@@ -165,23 +192,47 @@ def ask(question, kit, toolset="all", think=False, expect=()):
 
         if not calls:  # plain text = the final answer
             log["answer"] = (msg.get("content") or "").strip()
-            print(f"  ANSWER ({secs:.1f}s): {log['answer']}")
+            say(f"  ANSWER ({secs:.1f}s): {log['answer']}")
             break
 
         # Keep the model's tool-call turn in the conversation, then add each result.
         messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
         for call in calls:
             fn = call["function"]
-            result, is_error = run_tool(kit["tools"], kit["error"], fn["name"], fn["arguments"])
+            key = (fn["name"], _canonical(fn["arguments"]))
+            # Fix 2 (anti-loop): the baseline model called one unavailable tool 5 times in a
+            # row. Don't run a tool that already said it's unavailable, or an exact repeat.
+            if fn["name"] in unavailable:
+                result, is_error = {"error": f"{fn['name']} is unavailable (see its earlier answer). "
+                                    "Do not call it again: use another tool or answer."}, True
+            elif key in seen:
+                result, is_error = {"error": f"You already called {fn['name']} with exactly these "
+                                    "arguments; its result is above. Don't repeat it: use another "
+                                    "tool or answer."}, True
+            else:
+                result, is_error = run_tool(kit["tools"], kit["error"], fn["name"], fn["arguments"])
+                seen.add(key)
+                if isinstance(result, dict) and result.get("mock") and fn["name"] != "Human":
+                    unavailable.add(fn["name"])
             tool_calls += 1
             errors += is_error
-            print(f"  step {step}  -> {fn['name']}({fn['arguments']})   [{secs:.1f}s]")
-            print(f"           <- {'ERROR ' if is_error else ''}{short(result)}")
+            say(f"  step {step}  -> {fn['name']}({fn['arguments']})   [{secs:.1f}s]")
+            say(f"           <- {'ERROR ' if is_error else ''}{short(result)}")
             messages.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)})
             log["steps"].append({"step": step, "tool": fn["name"], "arguments": fn["arguments"],
                                  "result": result, "error": is_error})
     else:
         log["answer"] = None
+
+    # Fix 3: the baseline sometimes ended with an EMPTY final answer (after hitting the
+    # step limit, or when all the text went into hidden "thinking"). Ask once more.
+    if not log.get("answer"):
+        messages.append({"role": "user", "content": FINAL_NUDGE})
+        msg = chat(messages, tools=tools, tool_choice="none", think=False)
+        model_calls += 1
+        log["answer"] = (msg.get("content") or "").strip() or None
+        log["answer_retry"] = True
+        say(f"  ANSWER (after retry): {log['answer']}")
 
     used = {s["tool"] for s in log["steps"] if not s["error"]}
     missing = [t for t in expect if t not in used]
@@ -189,19 +240,29 @@ def ask(question, kit, toolset="all", think=False, expect=()):
     log["summary"] = {"model_calls": model_calls, "tool_calls": tool_calls, "errors": errors,
                       "seconds": round(total, 1), "expected_tools_used": not missing, "missing": missing}
     check = "" if not expect else ("  expected tools: OK" if not missing else f"  expected tools: MISSING {missing}")
-    print(f"  [{model_calls} model calls, {tool_calls} tool calls, {errors} errors, {total:.1f}s]{check}")
+    say(f"  [{model_calls} model calls, {tool_calls} tool calls, {errors} errors, {total:.1f}s]{check}")
     return log
 
 
-def load_kit(which):
-    """Import the chosen tool collection (ChemCrow's needs ChemCrow's venv)."""
+def load_kit(which, include_mock=False, placeholders=False):
+    """Import the chosen tool collection (ChemCrow's needs ChemCrow's venv).
+
+    include_mock=True (the eval) also offers the mock tools; demos leave them out.
+    placeholders=True also offers CustomTool (only to reproduce the baseline eval).
+    """
     if which == "opv":
         import opv_tools as m
         return {"tools": m.TOOLS, "schemas": {s["function"]["name"]: s for s in m.TOOL_SCHEMAS},
                 "toolsets": {"opv": {"description": "OPV database", "tools": list(m.TOOLS)}},
                 "error": m.ToolError, "demo": OPV_DEMO}
     import chemcrow_tools as m
-    return {"tools": m.TOOLS, "schemas": m.SCHEMAS, "toolsets": m.TOOLSETS,
+    schemas = m.schemas(include_mock, placeholders)
+    # The router only lists groups that have at least one tool on offer.
+    toolsets = {k: v for k, v in m.TOOLSETS.items() if any(t in schemas for t in v["tools"])}
+    return {"tools": m.TOOLS, "schemas": schemas, "toolsets": toolsets,
+            "always": [t for t in m.ALWAYS if t in schemas],
+            # Fix 4: groups the router must include, decided in code (OPV names -> "opv").
+            "force_groups": lambda q: ["opv"] if "opv" in toolsets and m.opv_names_in(q) else [],
             "error": (m.ToolError, __import__("opv_tools").ToolError), "demo": CHEMCROW_DEMO}
 
 
@@ -248,7 +309,7 @@ def main():
         half = len(logs) // 2
         for a, b in zip(logs[:half], logs[half:]):
             sa, sb = a["summary"], b["summary"]
-            fmt = lambda log, s: (f"{log['tools_shown']:2d} tools  {'OK  ' if s['expected_tools_used'] else 'MISS'}  "
+            fmt = lambda log, s: (f"{len(log['tools_shown']):2d} tools {'OK  ' if s['expected_tools_used'] else 'MISS'}  "
                                   f"{s['errors']} err  {s['model_calls']} calls  {s['seconds']:5.1f}s")
             print(f"  {a['question'][:58]:58} | all: {fmt(a, sa)} | auto: {fmt(b, sb)}")
 
