@@ -119,6 +119,17 @@ def test_invalid_run_requests_are_422_with_the_field_to_blame(client, changes, f
     assert field in [d["field"] for d in error_of(response)["details"]]
 
 
+@pytest.mark.parametrize("missing", ["target_type", "fixed_partner_smiles"])
+def test_target_type_and_fixed_partner_are_required(client, missing):
+    """Team decision 6: a run must say what to design and against which partner.
+    Leaving either out -> 422, naming the missing field."""
+    body = run_body()
+    del body[missing]  # `del` removes a key from a dictionary
+    response = post(client, RUNS, body)
+    assert response.status_code == 422
+    assert missing in [d["field"] for d in error_of(response)["details"]]
+
+
 def test_body_that_is_not_json_is_400(client):
     response = client.post(RUNS, content="{not json",
                            headers={**AUTH, "Idempotency-Key": str(uuid4()),
@@ -178,6 +189,22 @@ def test_full_lifecycle_shortlist_report_and_health(client, tmp_path):
     assert report["not_yet_available"]  # honest about what isn't built yet
 
     assert client.get("/api/v1/health", headers=AUTH).json()["worker_online"] is True
+
+
+def test_a_run_that_uses_all_its_rounds_has_a_shortlist(client, tmp_path):
+    """Team decision 7: reaching the round limit ends a run "completed", so its
+    shortlist can be read (before the decision it was "stopped" and the shortlist
+    request got 409). One GOOD molecule (CCO) is accepted in round 1; the OPAQUE
+    one keeps being revised until the 3-round limit."""
+    run_id = post(client, RUNS, run_body()).json()["run_id"]
+    _, worker = make_worker(tmp_path, ListGenerator([["CCO", "c1ccccc1"], ["Cc1ccccc1"], ["CCc1ccccc1"]]),
+                            table={"CCO": GOOD})  # every other molecule gets OPAQUE (the default)
+    worker.process_next_run()
+    run = client.get(f"{RUNS}/{run_id}", headers=AUTH).json()
+    assert run["status"] == "completed" and run["stop_reason"] == "iteration budget (3) exhausted"
+    shortlist = client.get(f"{RUNS}/{run_id}/shortlist", headers=AUTH)
+    assert shortlist.status_code == 200
+    assert [item["donor_smiles"] for item in shortlist.json()["items"]] == ["CCO"]
 
 
 # --- Cancelling -------------------------------------------------------------------------------

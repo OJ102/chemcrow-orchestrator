@@ -77,8 +77,8 @@ class RunConstraints(BaseModel):
 `Field(ge=..., le=...)` enforces D1's ranges, and `extra="forbid"` rejects
 unknown fields (D1: "Extra request fields are rejected").
 
-`RunConfig` adds `target_type` and `fixed_partner_smiles` *(our addition:
-D1's POST /runs has no field for these yet; open team question)*, D1's
+`RunConfig` adds `target_type` and `fixed_partner_smiles` *(our addition to
+D1's POST /runs; both required, team decision 6 of 2026-12-02)*, D1's
 `candidate_limit` (default 20), `max_iterations` (default 3) and `seed`, and
 our optional `target_count` and `patience` (both `None` = off by default).
 
@@ -343,6 +343,10 @@ canonical = Chem.MolToSmiles(mol)
 donor, acceptor = (canonical, partner) if target_type == "donor" else (partner, canonical)
 if cand.pair_key in seen:                            # -> "duplicate_pair"
 ```
+`pair_key` compares the pair **without stereo marks** (`match_smiles` in
+state.py = canonical SMILES with `isomericSmiles=False`; team decision 8). So
+`C/C=C/C` and `C/C=C\C` count as the same molecule. The stored and reported
+SMILES keep their marks.
 
 `decide` in brief:
 ```python
@@ -363,12 +367,18 @@ next round retries them (D2 EC-C3-1).
 | 1 | valid candidates existed but every prediction failed | **failed** |
 | 2 | optional `target_count` reached | **completed** |
 | 3 | working-time budget used up (`active_seconds` ≥ `policy.max_runtime_seconds`) | **stopped** |
-| 4 | optional `patience` used up (NM-4) | **stopped** |
-| 5 | last round reached: candidates still needed revising, or none were valid | **stopped** |
+| 4 | optional `patience` used up (NM-4) | **completed** |
+| 5 | last round reached: candidates still needed revising, or none were valid | **completed** ("iteration budget … exhausted") |
 | 5b | last round reached, nothing needed revising | **completed** |
 | 6 | no valid candidates this round | another round (retry) |
 | 7 | nothing left to revise | **completed** |
 | 8 | otherwise | another round |
+
+**Team decision 7 (2026-12-02):** a run that ends by its **own** settings
+(target count, round limit, patience, nothing left to revise) is `completed`,
+so the API gives its shortlist. Only something **outside** the run, a cancel
+or the policy's time budget, gives `stopped`. `stop_reason` still says which
+rule ended the run.
 
 The router (`route_after_decide`) and `finish` both call `_next_move`, so they
 always agree on the reason. Both rankings are computed whatever the status, so
@@ -640,5 +650,5 @@ is OPAQUE, i.e. AVT 0.1 < 0.4; `max_iterations` 3):
 6. `_next_move`: rounds remain and there's something to revise → `generate`.
 7. Round 2: the packet's parents = [it1-c01] with its violation. The new candidate `it2-c01` records `parent_candidate_id="it1-c01"`. Again Revise.
 8. Round 3: `iterations_remain` is now False, so the gate says **Stop** (missed a target, no rounds left).
-9. `_next_move` rule 5: last round, and a candidate still needed revising → **stopped**, "iteration budget (3) exhausted".
+9. `_next_move` rule 5: last round, and a candidate still needed revising → **completed**, "iteration budget (3) exhausted" (team decision 7; before it, this was `stopped`).
 10. `finish`: `ranked` = [] (nothing accepted), `near_misses` = all three, kept as the advisor asked.

@@ -1,7 +1,19 @@
 """opv_tools.py: four REAL tools the local model can call, over Kyle's OPV molecule list.
 
-DATA: ~/llm/data/classified_opv_database.csv (4,023 rows: molecule_name, canonical_smiles,
-role = donor/acceptor). Some names appear more than once; we use the first valid entry.
+DATA: ~/llm/data/molecule_summary_with_ids.csv, Kyle's summary (2026-11-28). 4,023 rows,
+one per unique structure:
+    molecule_name, canonical_smiles,
+    n_as_donor, n_as_acceptor   how many pairs in his pair database use it in each role
+    primary_role                the role it has most often (Y6: 4 as donor, 4,103 as acceptor -> acceptor)
+    role_note                   filled in if Kyle changed the role by hand
+    donor_ids, acceptor_ids     the pair IDs (not used here)
+Why counts: donor/acceptor is the molecule's job IN A PAIR, not a fixed property. The old
+file (classified_opv_database.csv, one "role" each) kept whichever role came first, which
+labelled Y6 and L8-BO as donors. The old file still loads if the new one is missing.
+
+Repeated names: 129 names label more than one structure (e.g. PTB7-Th has 4 rows). A name
+lookup uses the row with the MOST pairs (the main one). Rows with no name (128) are skipped,
+since the model refers to molecules by name.
 
 DESIGN CHOICE FOR A SMALL MODEL (Om: "optimize well, the model isn't very smart"):
     Every tool takes and returns molecule NAMES ("Y6"), never SMILES. OPV SMILES are
@@ -24,7 +36,9 @@ from rdkit.Chem import Descriptors, rdFingerprintGenerator, rdMolDescriptors
 
 RDLogger.DisableLog("rdApp.*")  # hide RDKit's warnings about odd molecules
 
-DATA_FILE = Path.home() / "llm" / "data" / "classified_opv_database.csv"
+DATA_DIR = Path.home() / "llm" / "data"
+DATA_FILE = DATA_DIR / "molecule_summary_with_ids.csv"  # Kyle's summary with role counts
+OLD_DATA_FILE = DATA_DIR / "classified_opv_database.csv"  # fallback: one "role" per row
 
 # Morgan fingerprint = a list of on/off bits, one per small chemical pattern in the
 # molecule. Two molecules sharing many bits are structurally similar.
@@ -36,20 +50,39 @@ def _norm(name: str) -> str:
     return re.sub(r"[\s\-_]+", "", str(name)).lower()
 
 
-def _load():
-    """Read the CSV once and prepare one entry per unique name (first valid structure)."""
-    df = pd.read_csv(DATA_FILE)
-    entries = {}  # normalised name -> dict with name, role, mol, fingerprint, count
+def _load(path: Path = None):
+    """Read the CSV once and prepare one entry per name (see the module docstring).
+
+    Each entry: name, role (the primary role), pairs_as_donor, pairs_as_acceptor (None with
+    the old file), mol (RDKit molecule), fp (fingerprint), entries (rows with this name).
+    """
+    path = path or (DATA_FILE if DATA_FILE.exists() else OLD_DATA_FILE)
+    df = pd.read_csv(path)
+    has_counts = "primary_role" in df.columns  # new file (counts) or old file (one role)
+    entries = {}  # normalised name -> entry
     for row in df.itertuples():
+        if pd.isna(row.molecule_name) or not str(row.molecule_name).strip():
+            continue  # no name: the model can't refer to it
         mol = Chem.MolFromSmiles(str(row.canonical_smiles))
         if mol is None:
             continue  # skip rows RDKit can't read
+        if has_counts:
+            # The counts are stored as 4.0 etc.; a blank cell reads as NaN, which counts as 0.
+            n_d, n_a = (0 if pd.isna(v) else int(v) for v in (row.n_as_donor, row.n_as_acceptor))
+            entry = {"role": row.primary_role, "pairs_as_donor": n_d, "pairs_as_acceptor": n_a}
+        else:
+            n_d = n_a = 0
+            entry = {"role": row.role, "pairs_as_donor": None, "pairs_as_acceptor": None}
         key = _norm(row.molecule_name)
-        if key in entries:
-            entries[key]["entries"] += 1  # duplicate name: count it, keep the first
+        old = entries.get(key)
+        count = old["entries"] + 1 if old else 1  # how many rows carry this name
+        # Keep the row used in the most pairs (old file: no counts, so the first row stays).
+        if old and (n_d + n_a) <= (old["pairs_as_donor"] or 0) + (old["pairs_as_acceptor"] or 0):
+            old["entries"] = count
             continue
-        entries[key] = {"name": str(row.molecule_name).strip(), "role": row.role,
-                        "mol": mol, "fp": _FP_GEN.GetFingerprint(mol), "entries": 1}
+        entry.update({"name": str(row.molecule_name).strip(), "mol": mol,
+                      "fp": _FP_GEN.GetFingerprint(mol), "entries": count})
+        entries[key] = entry
     return entries
 
 
@@ -75,10 +108,13 @@ def _get(name: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def find_molecule(name: str) -> dict:
-    """Look a molecule up: its exact name, role (donor/acceptor) and size."""
+    """Look a molecule up: its exact name, usual role, how often it's used in each role, and size."""
     m = _get(name)
-    return {"name": m["name"], "role": m["role"], "heavy_atoms": m["mol"].GetNumHeavyAtoms(),
-            "entries_with_this_name": m["entries"]}
+    result = {"name": m["name"], "role": m["role"]}
+    if m["pairs_as_donor"] is not None:  # new file: say how the role was decided
+        result.update(pairs_as_donor=m["pairs_as_donor"], pairs_as_acceptor=m["pairs_as_acceptor"])
+    result.update(heavy_atoms=m["mol"].GetNumHeavyAtoms(), entries_with_this_name=m["entries"])
+    return result
 
 
 def most_similar(name: str, role: str = "any", k: int = 3) -> dict:
@@ -132,7 +168,7 @@ _NAME = {"type": "string", "description": "molecule name, e.g. 'Y6' (never SMILE
 TOOL_SCHEMAS = [
     {"type": "function", "function": {
         "name": "find_molecule",
-        "description": "Look up a molecule in the OPV database by name. Returns its exact name, role (donor or acceptor) and size.",
+        "description": "Look up a molecule in the OPV database by name. Returns its exact name, usual role (donor or acceptor), how many pairs use it as donor and as acceptor, and its size.",
         "parameters": {"type": "object", "properties": {"name": _NAME}, "required": ["name"]}}},
     {"type": "function", "function": {
         "name": "most_similar",

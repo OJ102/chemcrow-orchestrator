@@ -137,10 +137,11 @@ class CreateRunRequest(BaseModel):
     max_iterations: int = Field(default=3, ge=1, le=10)
     seed: int = Field(default=0, ge=0, le=2147483647)
 
-    # --- OUR additions (decision Q3, 2026-11-08; Shashank is telling the team) ---
+    # --- OUR additions (decision Q3, 2026-11-08; agreed by the team as decision 6, 2026-12-02) ---
     # A run can't happen without knowing WHAT to design against WHICH partner, so
     # these two are REQUIRED. By D1's own rule, adding a required request field is a
-    # breaking change, so D1 should be updated to include them.
+    # breaking change, so D1 should be updated to include them. A request missing
+    # either one is refused with 422 and the missing field named in "details".
     target_type: TargetType  # design "donor"s or "acceptor"s
     fixed_partner_smiles: str = Field(min_length=1, max_length=4096)  # the other half of every pair
     # Optional extras, off by default:

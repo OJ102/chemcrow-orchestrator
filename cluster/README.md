@@ -25,7 +25,8 @@ After editing a script here, copy it over again (see "Updating a script" below).
 ├── agent-venv/    the AGENT's environment for the OPV tools: openai, rdkit, pandas
 ├── chemcrow-venv/ Python 3.10 + ChemCrow with the laptop's .venv-chemcrow versions (LangChain 0.0.275)
 ├── chemcrow-src/  a copy of the repo's chemcrow/ package (installed editable into chemcrow-venv)
-├── data/          classified_opv_database.csv (Kyle's molecule list)
+├── data/          molecule_summary_with_ids.csv (Kyle's molecule list with donor/acceptor counts,
+│                  2026-11-28; used by opv_tools.py) and the older classified_opv_database.csv (fallback)
 ├── opv_tools.py, agent.py
 ├── hf/            the downloaded model Qwen/Qwen3.8-27B, BF16 (70 GB)
 ├── .api_key       the server's password (random; only readable by sathiysk)
@@ -395,6 +396,16 @@ All 252 runs succeeded: every tool, every category, all 4 setups.
   - Re-run of all three sets: boundary **91/92**, ours **252/252**, external **99/104**. The remaining external misses are Y6's data label (4) and one strict argument check.
   - The model also makes fewer calls, and it's faster (our set: median 6.7 s, was 9.0).
   - Details: [eval_boundary/results/2026-11-26-stop-rule-summary.md](eval_boundary/results/2026-11-26-stop-rule-summary.md).
+- **Kyle's new molecule file (2026-11-28).**
+  - `opv_tools.py` now reads `molecule_summary_with_ids.csv` (per-role pair counts and
+    `primary_role`). Y6 and L8-BO are acceptors now.
+  - A name with several structures maps to the most-used one.
+  - Two fixes found on the way: tool-internal JSON errors are no longer reported as
+    "Bad arguments", and Wikipedia is retried up to 3 times.
+  - Results: external **103/104** (the Y6 case passes in all setups), boundary **91/92**,
+    ours **249/252**. After the fixes, the Wikipedia misses pass, and `cmp-2` (all tools,
+    thinking off) still uses python_repl for a subtraction.
+  - Details: [eval/results/2026-11-28-new-data-summary.md](eval/results/2026-11-28-new-data-summary.md).
 - **Recommended setup: router + thinking off.** It's as accurate as the others,
   the model sees 5–6 tools instead of 24, it never needed the empty-answer retry,
   and it's fast (median 7.7 s). Thinking still only adds time.

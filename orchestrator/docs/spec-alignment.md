@@ -73,6 +73,9 @@ In plain steps:
 - `completed`: the shortlist is saved. **An empty shortlist is still "completed"**
   if every evaluation succeeded and nothing passed.
 - `stopped`: ran out of revision attempts / iterations / runtime.
+  **Our rule (team decision 7, 2026-12-02):** ending by the run's own settings
+  (round limit, patience, target count, nothing left to revise) is `completed`,
+  so it has a shortlist. Only a cancel or the policy's time budget gives `stopped`.
 - `failed`: something broke (e.g. a tool stayed unavailable after retries).
 - (cancellation via `POST /runs/{id}/cancel`)
 

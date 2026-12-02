@@ -57,7 +57,7 @@ def test_a_run_leaves_a_complete_audit_trail(tmp_path):
     worker.process_next_run()
     assert actions(store, "r1") == ["run_created", "run_claimed", "run_started",
                                     "iteration_finished", "iteration_finished", "iteration_finished",
-                                    "run_stopped"]
+                                    "run_completed"]
     events = store.list_events("r1", limit=100)
     assert events[0]["actor_id"] == "api"  # queue() records the run as the API would
     assert {e["actor_id"] for e in events[1:]} == {"worker:w-test"}
@@ -94,7 +94,7 @@ def test_a_temporary_tool_error_is_retried_and_the_run_carries_on(tmp_path):
     store, worker = make_worker(tmp_path, FlakyGenerator(THREE_ROUNDS, times=1))
     queue(store, "r1")
     record = worker.process_next_run()
-    assert record.status == "stopped" and record.failure is None  # the retry worked
+    assert record.status == "completed" and record.failure is None  # the retry worked
     attempts = [(e["phase"], e["attempt"], e["result_code"], e["detail"])
                 for e in store.list_events("r1", limit=100) if e["action"] == "tool_attempt"]
     assert attempts == [("generator", 1, "temporary_error", "TemporaryToolError"),

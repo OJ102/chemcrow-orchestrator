@@ -126,10 +126,25 @@ _TOOL_OBJECTS = {
 }
 
 
-def _wikipedia(query: str) -> str:
-    """LangChain's Wikipedia tool (one of ChemCrow's), created on first use."""
+def _wikipedia(query: str, attempts: int = 3) -> str:
+    """LangChain's Wikipedia tool (one of ChemCrow's), created on first use.
+
+    Retried (added 2026-11-28): Wikipedia sometimes sends back a reply that isn't JSON
+    (e.g. a brief error page). That fails with json.JSONDecodeError although the query is
+    fine; seen in 2-3 of 252 eval runs. Up to 3 attempts, waiting 1 s, then 2 s (the same
+    pattern as the orchestrator's retry rules). If all 3 fail, the error reaches the model.
+    """
+    import json
+    import time
     from langchain.agents import load_tools
-    return load_tools(["wikipedia"])[0].run(query)
+    tool = load_tools(["wikipedia"])[0]
+    for attempt in range(1, attempts + 1):
+        try:
+            return tool.run(query)
+        except json.JSONDecodeError:
+            if attempt == attempts:
+                raise  # agent.run_tool reports it as "Wikipedia failed: unreadable reply"
+            time.sleep(attempt)  # 1 s, then 2 s
 
 
 def _modify_mol(molecule: str) -> str:

@@ -152,7 +152,7 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
   FastAPI on 127.0.0.1 with a shared bearer token; Idempotency-Key per D1.
 - Cancel → `stopped` with reason `cancelled`.
 - `POST /runs` **requires** `target_type` and `fixed_partner_smiles` (a breaking
-  change versus D1; Shashank is telling the team).
+  change versus D1; agreed as team decision 6, 2026-12-02).
 - **Retries:** 3 attempts (1 s, 2 s + jitter) for temporary errors only.
 - **Failure codes:** DEPENDENCY_UNAVAILABLE, TOOL_ERROR, ALL_PREDICTIONS_FAILED,
   UNKNOWN_POLICY, INTERNAL_ERROR.
@@ -168,11 +168,12 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
 - **Arleen:** confirmed every output, AVT included, has an ensemble uncertainty
   and an in-domain flag. Still open: real AVT training data (OPV2D has **no AVT
   column**), and how to call her model and gate.
-- **Team:** (1) add `target_type` and `fixed_partner_smiles` to D1's `POST /runs`;
-  (2) should a run that hits its iteration limit with accepted molecules count
-  as `completed` (D1: only completed runs have a shortlist)?; (3) a
-  stereochemistry rule for SMILES matching (the data's Y6 has `/` `\`, ours
-  doesn't); (4) peer review PR-06: nobody has approved the gate thresholds.
+- **Team:** decisions 6–8 settled 2026-12-02 (see §7 item 3a). Still open: (9) the
+  gate thresholds (peer review PR-06): Arleen to propose them from measured model
+  error; blocked on Om's PCE folds 2–5.
+- **Kyle:** v3 of the molecule CSV promised for 2026-12-02 evening, with two labelled
+  canonical-SMILES columns (with and without stereo marks). When it arrives: check
+  the column names, upload it to the cluster `~/llm/data/`, update `cluster/opv_tools.py`.
 - **Kyle's data review:** de-duplicate **pairs**, not molecules (27,361 valid
   pair rows, 5,797 unique pairs); his "invalid" counts were all empty cells.
 
@@ -185,8 +186,10 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
    it only edits side chains at ester, amide, imide or ether handles, sometimes
    breaks the core ring, and its REOS filter rejects normal OPV alkyl chains.
    **Not suitable** as the near-miss repair tool. Details are in progress.md.
-   To do: tell Jaxon; tell Kyle that Y6 and L8-BO are labelled `donor` in
-   `classified_opv_database.csv`.
+   Told Jaxon and Kyle (2026-11-27). **Kyle's fix arrived 2026-11-28:**
+   `molecule_summary_with_ids.csv` (pair counts per role + `primary_role`). It's on the
+   cluster in `~/llm/data/` and used by `cluster/opv_tools.py`. His remaining clean-up:
+   129 repeated names, 128 nameless rows, 13 ties without a note.
 2. **Local LLM on the GPU cluster** (in progress). **Done 2026-11-14:** vLLM
    serving `Qwen/Qwen3.8-27B` on GPU 2 (tmux session `vllm`, port 8200,
    SSH key login `ssh uc-gpu`); smoke test passed. **Multi-step tool calling
@@ -262,6 +265,30 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
    controlled-chemical similarity (a hard stop), molecular similarity (for the
    bounded, diverse near-miss archive), patent check, and AiZynthFinder
    retrosynthesis for finalists. See [chemcrow-tools.md](chemcrow-tools.md).
+3a. **Team decisions 6–9 written up 2026-11-30** for Shashank to take to the team
+   (https://claude.ai/artifact/8Fxdt4JiDxvbgM9j5Kab71). Recommendations:
+   - (6) add `target_type` + `fixed_partner_smiles` to D1 `POST /runs` as required fields;
+   - (7) the run's own limits (round limit, patience) end as "completed", and cancel or
+     time budget as "stopped". Today the round limit gives "stopped", so most runs have no
+     shortlist endpoint;
+   - (8) match molecules on mark-free SMILES (`isomericSmiles=False`) but report the full
+     SMILES, using the same key in Kyle's de-duplication;
+   - (9) Arleen proposes the gate limits from measured model error, the team approves them
+     as policy `v1`, and we need PCE folds 2–5 from Om.
+   Message to Om (code, production RL run, PCE folds, Φ_vis→AVT, versions) drafted.
+   **2026-12-02: sent to the team; Kyle agreed with 8, nobody objected, so 6–9 are adopted.
+   Done in code** (99 tests pass):
+   - (6) already required in `api.py`/`state.py`; comments now say "decided", plus a 422 test;
+   - (7) `graph.py` `_next_move`: round limit and patience → `completed` (stop_reason
+     unchanged); only cancel and time budget → `stopped`. The demo now ends `completed`;
+   - (8) `state.match_smiles` (canonical, `isomericSmiles=False`); `Candidate.pair_key`
+     uses it, so duplicate checks in `validate` and the gate ignore stereo marks. Stored
+     SMILES keep their marks. Kyle's v3 CSV will carry both forms;
+   - (9) no code: a note in `policies.py`; `placeholder-0` stays until Arleen's numbers.
+3b. **Done 2026-11-27:**
+   - stand-in/real switch: `orchestrator/components.py`, `--components FILE`, `components.example.json`;
+   - teammate guide `docs/plugging-in.md`;
+   - messages to Kyle (Y6/L8-BO labels) and Jaxon (SynSpace) drafted for Shashank to send.
 4. Later (waiting on teammates): connect the real tools (Jaxon, Arleen, Kyle) to the slots, the
    bounded diverse near-miss archive, full structured repair instructions,
    an LLM step for objective → constraints, and D2 Handoff/Feedback records

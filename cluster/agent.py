@@ -142,12 +142,25 @@ def run_tool(registry, error_cls, name, raw_args):
     """Run one tool call. Returns (result dict, is_error). Never raises."""
     if name not in registry:
         return {"error": f"Unknown tool '{name}'. Available: {list(registry)}"}, True
+    # 1. Read the model's arguments (JSON text). Only errors HERE are the model's fault.
     try:
-        args = json.loads(raw_args or "{}")  # the model sends arguments as JSON text
+        args = json.loads(raw_args or "{}")
+    except json.JSONDecodeError as err:
+        return {"error": f"Bad arguments for {name}: not valid JSON ({err})"}, True
+    if not isinstance(args, dict):
+        return {"error": f"Bad arguments for {name}: expected a JSON object like {{\"name\": ...}}"}, True
+    # 2. Run the tool.
+    try:
         return registry[name](**args), False
     except error_cls as err:  # a problem the model can fix (e.g. unknown name)
         return {"error": str(err)}, True
-    except (json.JSONDecodeError, TypeError, ValueError) as err:  # malformed arguments
+    except json.JSONDecodeError as err:
+        # Fixed 2026-11-28: a JSON error INSIDE a tool means a web service sent back
+        # something that isn't JSON (e.g. Wikipedia briefly returning an error page).
+        # It used to be reported as "Bad arguments", so the model kept rewording its query.
+        return {"error": f"{name} failed: its web service sent an unreadable reply ({err}). "
+                         f"This is not caused by your arguments."}, True
+    except (TypeError, ValueError) as err:  # wrong argument names/values (e.g. an invalid SMILES)
         return {"error": f"Bad arguments for {name}: {err}"}, True
     except Exception as err:  # a bug or outage inside the tool itself
         return {"error": f"{name} failed: {type(err).__name__}: {err}"}, True

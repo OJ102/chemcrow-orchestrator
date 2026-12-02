@@ -23,6 +23,7 @@ ranked shortlist. It follows the team design documents D1 and D2.
 | Doc | What it covers |
 |---|---|
 | This README | What the package is, how to set up and run it |
+| [docs/plugging-in.md](docs/plugging-in.md) | **For teammates:** how to plug your real component (retriever, generator, predictor, gate, ranker) into its slot, and how the dashboard uses the API |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | **Continuing in a new session?** Project state, decisions, open questions and next steps on one page |
 | [docs/running.md](docs/running.md) | **Step by step:** run the tests, demo, API + worker and the SynSpace check, and how to read and explain every line of output |
 | [docs/primer.md](docs/primer.md) | **Start here if you're new:** chemistry words, Python features, LangGraph, and tests explained from zero |
@@ -55,6 +56,7 @@ orchestrator/
 ├── __main__.py        # demo: `python -m orchestrator`
 ├── state.py           # data shapes (D1): RunConfig, Policy, Prediction, Decision, Candidate, OPVState
 ├── interfaces.py      # contracts for the 5 tool slots + ConstraintPacket
+├── components.py      # chooses stand-in or REAL component per slot, from a JSON file (--components)
 ├── near_miss.py       # the advisor's near-miss formulas NM-1 .. NM-4
 ├── gate.py            # PLACEHOLDER gate (Arleen's) and ranker (Nyla's), following D2
 ├── stubs.py           # FAKE retriever, generator and predictor
@@ -77,7 +79,8 @@ orchestrator/
     ├── test_worker.py     # claiming, cancelling, stale-run takeover, heartbeats
     ├── test_api.py        # every endpoint, error format, token, idempotency
     ├── test_retry.py      # the retry rules
-    └── test_audit.py      # audit trail, failure codes, events endpoint, log files
+    ├── test_audit.py      # audit trail, failure codes, events endpoint, log files
+    └── test_components.py # the stand-in/real switch: loading, options, clear errors
 ```
 
 ## Setup and running (Windows / PowerShell)
@@ -119,7 +122,7 @@ python -m pip install -r orchestrator/requirements.txt
 python -m pytest orchestrator/tests -v
 ```
 
-Expected: `82 passed`.
+Expected: `99 passed`.
 
 ### 4. Run the demo
 
@@ -132,12 +135,28 @@ set-aside (escalated) candidates, and the top near misses. Expected beginning
 (all numbers are FAKE):
 
 ```
-status: stopped (iteration budget (3) exhausted) after 3 iterations, 24 candidates logged, 0 failed predictions
+status: completed (iteration budget (3) exhausted) after 3 iterations, 24 candidates logged, 0 failed predictions
 
 SHORTLIST (accepted, best first):
   it3-c02  AVT 0.79  LUE  3.42  PCE  4.35%  parent=it2-c02  COc1c(C)ccc(-c2ccc(C#N)s2)c1OC
   ...
 ```
+
+The first lines list which class fills each of the five slots. With no settings file,
+every slot is a **stand-in** and the demo says so.
+
+### 4b. Use a teammate's real component
+
+Copy `components.example.json` (repo root) to `components.json`, name the real class for
+that slot (e.g. `"generator": "jaxon_matgpt.adapter:MatGPTGenerator"`), then:
+
+```powershell
+python -m orchestrator --components components.json
+python -m orchestrator worker --db runs --components components.json
+```
+
+Slots you don't list keep their stand-in. A typo or a missing method stops the program
+with a one-line message. Full guide for teammates: [docs/plugging-in.md](docs/plugging-in.md).
 
 ### 5. Save runs to disk, list them, resume them
 

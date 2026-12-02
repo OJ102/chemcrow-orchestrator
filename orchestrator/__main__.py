@@ -21,7 +21,13 @@ with its own command, both pointing at the same folder:
 Nothing pauses any more: uncertain candidates are SET ASIDE (escalated) and
 listed at the end, as agreed on 2026-10-22 and specified in D2.
 
-!!! All molecules and numbers are FAKE (see stubs.py). !!!
+CHOOSING REAL COMPONENTS (components.py)
+    By default every slot holds a stand-in, so all molecules and numbers are FAKE
+    (stubs.py). To use a teammate's real component, list it in a JSON file and add
+    --components FILE to the demo or the worker (see components.example.json):
+
+    python -m orchestrator --components components.json
+    python -m orchestrator worker --db runs --components components.json
 """
 
 # argparse: Python's standard tool for reading command-line options like --db.
@@ -39,12 +45,11 @@ from pathlib import Path
 
 # "from ." = from this package's __init__.py (which re-exports these names).
 from . import RunConfig, RunConstraints, Tools, build_graph
-from .gate import PlaceholderGate, PlaceholderRanker
+from .components import ComponentError, all_stand_ins, describe, load_tools
 from .logs import setup_logging
 from .policies import PLACEHOLDER_POLICY
 from .runner import resume_run, start_run
 from .storage import RunStore, make_checkpointer
-from .stubs import StubGenerator, StubPredictor, StubRetriever
 
 # Y6: a famous, real acceptor molecule used in high-efficiency organic solar
 # cells, written as SMILES. Two strings in parentheses with nothing between them
@@ -58,10 +63,20 @@ Y6 = ("CCCCCCCCCCCc1c(C=C2C(=O)c3cc(F)c(F)cc3C2=C(C#N)C#N)sc2c1sc1c3c4nsnc4c4c5s
 DEMO_POLICY = PLACEHOLDER_POLICY
 
 
-def _fake_tools() -> Tools:
-    """The FAKE tools (stubs.py) plus the placeholder gate and ranker (gate.py)."""
-    return Tools(retriever=StubRetriever(), generator=StubGenerator(), predictor=StubPredictor(),
-                 gate=PlaceholderGate(), ranker=PlaceholderRanker())
+def _tools(parser: argparse.ArgumentParser, components_file) -> Tools:
+    """The five components: stand-ins, or the ones named in --components FILE (components.py).
+
+    Prints which class fills each slot, so it's always clear whether results are real.
+    A wrong settings file stops the program with a one-line message (parser.error).
+    """
+    try:
+        tools, used = load_tools(components_file)
+    except ComponentError as error:
+        parser.error(str(error))
+    print("components:\n" + describe(used))
+    if all_stand_ins(used):
+        print("!!! every slot is a stand-in: all molecules and numbers are FAKE (stubs.py) !!!")
+    return tools
 
 
 def serve_or_work(command: str, argv: list[str]) -> None:
@@ -75,6 +90,9 @@ def serve_or_work(command: str, argv: list[str]) -> None:
         parser.add_argument("--port", type=int, default=8100, help="port to listen on (default: 8100)")
     else:
         parser.add_argument("--poll", type=float, default=2.0, help="seconds between checks for new runs")
+        # Only the worker runs the components; the API just records requests.
+        parser.add_argument("--components", metavar="FILE",
+                            help="JSON file choosing real components (default: all stand-ins)")
     args = parser.parse_args(argv)
 
     # Operational log: screen + runs/logs/api.log or worker.log (rotating, logs.py).
@@ -98,7 +116,7 @@ def serve_or_work(command: str, argv: list[str]) -> None:
         store = RunStore(args.db)
         worker_id = default_worker_id()
         graph = build_graph(
-            _fake_tools(), checkpointer=make_checkpointer(args.db),
+            _tools(parser, args.components), checkpointer=make_checkpointer(args.db),
             # A cancel request made through the API stops the run between steps.
             should_cancel=store.is_cancel_requested,
             # Retried tool calls and finished rounds go into the audit log, under this worker's name.
@@ -113,9 +131,12 @@ def main() -> None:
     """Read the command-line options, then run (or resume, or list) and print the results."""
     if len(sys.argv) > 1 and sys.argv[1] in ("serve", "worker"):
         return serve_or_work(sys.argv[1], sys.argv[2:])
-    parser = argparse.ArgumentParser(description="Demo of the transparent-OPV orchestrator (FAKE tools).")
+    parser = argparse.ArgumentParser(description="Demo of the transparent-OPV orchestrator "
+                                                 "(stand-in components unless --components is given).")
     parser.add_argument("--db", metavar="FOLDER",
                         help="save runs in this folder (creates checkpoints.db and runs.db)")
+    parser.add_argument("--components", metavar="FILE",
+                        help="JSON file choosing real components (default: all stand-ins)")
     parser.add_argument("--resume", metavar="RUN_ID", help="continue a saved run (needs --db)")
     parser.add_argument("--list", action="store_true", help="list saved runs (needs --db)")
     args = parser.parse_args()  # e.g. args.db = "runs", args.resume = None, args.list = False
@@ -127,13 +148,12 @@ def main() -> None:
     store = RunStore(args.db) if args.db else None
     # When saving, retried tool calls and finished rounds also go into the audit log (actor "cli").
     on_event = (lambda run_id, **event: store.record_event(run_id, actor="cli", **event)) if store else None
-    graph = build_graph(_fake_tools(), checkpointer=checkpointer, on_event=on_event)
-
-    if args.list:
+    if args.list:  # listing needs no components
         for r in store.list():
             print(f"{r.run_id}  {r.status:<9}  iterations={r.iteration}  created={r.created_at}  "
                   f"{r.stop_reason or r.failure or ''}")
         return
+    graph = build_graph(_tools(parser, args.components), checkpointer=checkpointer, on_event=on_event)
 
     if args.resume:
         run_id = args.resume

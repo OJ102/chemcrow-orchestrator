@@ -18,6 +18,12 @@ run, since only the NAME is stored in the database.
 
 !!! NO REAL POLICY IS APPROVED YET (peer review PR-06) !!!
 The only entry is a placeholder whose numbers suit the FAKE predictor.
+
+HOW THE REAL ONE WILL BE CHOSEN (team decision 9, 2026-12-02): Arleen proposes
+the limits from each model's MEASURED error on held-out data, the team approves
+them, and they are registered here as a new version, "v1". Blocked on Om's PCE
+folds 2-5: with one PCE model there is no spread between models, so PCE
+uncertainty is unknown and the gate would escalate every candidate.
 """
 
 from .state import Policy

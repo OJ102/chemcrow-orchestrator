@@ -123,6 +123,68 @@ spec in many places and must be reshaped before real tools are connected.
 
 ## Log
 
+### 2026-12-02: Team decisions 6–9 adopted and built
+- The write-up was posted on Discord (2026-11-30). Kyle agreed with decision 8, and nobody
+  objected to the rest, so all four recommendations are adopted.
+- **6:** `target_type` + `fixed_partner_smiles` stay **required** in `POST /runs` (they already
+  were). Comments now say "decided"; a new test checks that leaving either out → 422.
+- **7:** `graph.py` `_next_move`: hitting the round limit or running out of patience now ends
+  **`completed`** (it was `stopped`), so the API gives the shortlist. Only a cancel or the
+  policy time budget → `stopped`. `stop_reason` is unchanged and still says which rule
+  ended the run. The demo now prints `status: completed (iteration budget (3) exhausted)`.
+- **8:** new `state.match_smiles()` = canonical SMILES **without stereo marks**
+  (`isomericSmiles=False`). `Candidate.pair_key` uses it, so `validate` and the gate treat
+  pairs that differ only in `@` `/` `\` as duplicates. Stored and reported SMILES keep their
+  marks. Kyle will send v3 of his CSV with both forms in two labelled columns.
+- **9:** no code change. `policies.py` notes the process: Arleen proposes limits from
+  measured error, the team approves them as `v1`; blocked on PCE folds 2–5 from Om.
+- Tests: 94 → **99 passed** (5 new; 8 existing asserts changed `stopped` → `completed`).
+- Docs updated: README, running.md, code-guide.md, spec-alignment.md, plugging-in.md, HANDOFF.
+
+### 2026-11-28: Kyle's new molecule file (Y6 fixed) + two agent fixes
+- **Kyle found the cause of the Y6 label:** Y6 appears as both a donor and an acceptor,
+  and his de-duplication kept whichever came first.
+- **What we suggested:** one row per molecule with pair counts per role and a
+  `primary_role` decided by the counts; review by hand only the mixed ones.
+- **His new file** `molecule_summary_with_ids.csv` does this.
+- **Quality check:**
+  - 4,023 rows; all SMILES read in RDKit; `primary_role` always matches the counts;
+  - 88 molecules are used in both roles, 44 of them with the minority role over 20%;
+  - 13 exact ties were given to "donor" without a note;
+  - 129 names label 2–4 different structures, and 128 rows have no name.
+
+  All of this was passed back to Kyle.
+- **`cluster/opv_tools.py` reads the new file** (the old one is a fallback):
+  - a repeated name maps to its most-used row;
+  - nameless rows are skipped;
+  - `find_molecule` returns both counts.
+- **Fixes found while re-running:**
+  - `agent.run_tool` no longer reports a JSON error inside a tool as "Bad arguments";
+  - Wikipedia is retried up to 3 times.
+- **Results:**
+  - external **103/104** (Y6 case 4/4, was 0/4);
+  - boundary **91/92**;
+  - ours **249/252**; after the fixes, the Wikipedia cases pass, and `cmp-2` (all tools,
+    thinking off) still uses python_repl for a subtraction, left as is.
+- Report: `cluster/eval/results/2026-11-28-new-data-summary.md`.
+
+### 2026-11-27: Stand-in/real switch + plug-in guide for the team
+- Eval work committed and pushed (`10266dd`).
+- **New `orchestrator/components.py`** (the start of G3, Configuration):
+  - a JSON file (`--components FILE`, for the demo and the worker) names the class for
+    each slot as `"module:Class"`, with optional `"options"` passed to it;
+  - slots left out keep their stand-in, and no file = all stand-ins (the old behaviour);
+  - each class is checked for its contract method when it's loaded, so typos fail at
+    once with a clear message;
+  - it's JSON, not TOML, because Python 3.10 has no built-in TOML reader;
+  - `components.example.json` is committed, while `components.json` is gitignored (local paths).
+- The programs print which class fills each slot, `(REAL)` or `(stand-in)`.
+- 12 new tests: **94 pass**.
+- **New `docs/plugging-in.md`:** a one-page guide for Kyle, Jaxon, Arleen and Nyla
+  (their method, inputs and outputs, error rules, the settings file, the API for the
+  dashboard).
+- Drafted messages to Kyle (Y6/L8-BO labels) and Jaxon (SynSpace result).
+
 ### 2026-11-27: Om's checkpoint package reviewed; next plan
 - Tool calling is left as is (about 1% real errors); no distillation.
 - Om's zip contains the team's trained models (MatGPT prior + one RL agent, MOE2 encoder,

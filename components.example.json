@@ -1,0 +1,9 @@
+{
+  "_note": "Copy this file to components.json and edit it. Keys starting with _ are ignored. A slot left out keeps its stand-in. See orchestrator/docs/plugging-in.md.",
+  "_example_long_form": {
+    "class": "your_package.your_module:YourClass",
+    "options": {"checkpoint": "/path/to/model.pt"}
+  },
+  "generator": "orchestrator.stubs:StubGenerator",
+  "predictor": "orchestrator.stubs:StubPredictor"
+}

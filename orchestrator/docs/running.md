@@ -91,7 +91,7 @@ Output (molecules shortened here):
 
 ```
 run c88086e8-b5f5-40b1-b691-d055ac4497ae
-status: stopped (iteration budget (3) exhausted) after 3 iterations, 24 candidates logged, 0 failed predictions
+status: completed (iteration budget (3) exhausted) after 3 iterations, 24 candidates logged, 0 failed predictions
 
 SHORTLIST (accepted, best first):
   it3-c02  AVT 0.79  LUE  3.42  PCE  4.35%  parent=it2-c02  COc1c(C)ccc(-c2ccc(C#N)s2)c1OC
@@ -113,8 +113,8 @@ NEAR MISSES (closest first, formula NM-3; top 5):
 | Output | Meaning |
 |---|---|
 | `run c88086e8-...` | The run's unique ID (random each time). The same ID names its save slot and its API record. |
-| `status: stopped` | How the run ended: `completed` (finished normally), `stopped` (hit a limit or was cancelled), `failed` (an error; see §5). |
-| `(iteration budget (3) exhausted)` | The **stop reason**: it used all 3 rounds while still having near misses it could have kept revising. |
+| `status: completed` | How the run ended: `completed` (ended by its own settings: target count, round limit, patience, or nothing left to revise), `stopped` (cancelled, or the policy's time budget ran out), `failed` (an error; see §5). Only `completed` runs have a shortlist in the API (team decision 7). |
+| `(iteration budget (3) exhausted)` | The **stop reason**: which rule ended the run. Here it used all 3 rounds while still having near misses it could have kept revising. |
 | `after 3 iterations` | Rounds of generate → validate → predict → decide. |
 | `24 candidates logged` | Every molecule tried, across all rounds (8 × 3). Nothing is thrown away; it's all in the history. |
 | `0 failed predictions` | Candidates the predictor couldn't score (none here). |
@@ -165,7 +165,7 @@ the point is the decision logic."*
 .\.venv-langgraph\Scripts\python.exe -m orchestrator --db runs --resume RUN_ID # continue a run that crashed
 ```
 
-- `--db runs` prints the same output as §3, plus `saved in runs: status stopped`.
+- `--db runs` prints the same output as §3, plus `saved in runs: status completed`.
   The folder `runs\` gets `checkpoints.db` (LangGraph's auto-save after every
   step) and `runs.db` (one row per run, plus the audit trail).
 - `--list` prints one line per run: `ID  status  iterations=N  created=...  reason`.
@@ -235,11 +235,11 @@ Stop either with **Ctrl+C**.
 5. Copy the `run_id` from the reply, and use it in `GET /runs/{run_id}`,
    `/shortlist`, `/report` and `/events`.
 
-> **Why `"target_count": 3`?** D1 says only **completed** runs have a
-> shortlist. With `target_count` the run finishes as `completed` once 3
-> molecules are accepted. Without it, this demo run ends as `stopped`
-> (iteration budget used up), and `/shortlist` answers `RESULTS_NOT_READY`.
-> Whether that should count as completed is an open team question.
+> **Why `"target_count": 3`?** It makes the run finish early, as
+> `completed`, once 3 molecules are accepted. Without it the run uses all
+> its rounds; that also ends as `completed` (team decision 7, 2026-12-02),
+> so `/shortlist` works either way. Only a cancel or the time budget gives
+> `stopped`, and then `/shortlist` answers `RESULTS_NOT_READY`.
 
 ### 5.3 Reading each reply
 

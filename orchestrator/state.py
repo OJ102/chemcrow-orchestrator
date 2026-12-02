@@ -62,8 +62,8 @@ from rdkit import Chem
 # ============================================================================
 
 # Which half of the donor:acceptor pair this run is designing. The other half is
-# the fixed partner. (our addition: D1's POST /runs has no field for this yet,
-# which is an open team question.)
+# the fixed partner. (our addition to D1's POST /runs. Team decision 6, 2026-12-02:
+# target_type and fixed_partner_smiles are REQUIRED fields of every run request.)
 TargetType = Literal["donor", "acceptor"]
 
 # The gate's four verdicts (D1 "Decision.outcome"):
@@ -80,9 +80,15 @@ Outcome = Literal["Accept", "Revise", "Escalate", "Stop"]
 # The life of a run (D1 "Run.status"):
 #   queued    - recorded, not started yet (used later by the web API)
 #   running   - the loop is working
-#   completed - finished normally; the shortlist is saved (it may be empty)
+#   completed - the run ended by its OWN rules: target_count reached, round limit
+#               (max_iterations) reached, patience used up, or nothing left to revise.
+#               The shortlist is available (it may be empty).
 #   failed    - something broke and the run can't continue
-#   stopped   - ended by a limit (rounds, time, or the optional patience)
+#   stopped   - something OUTSIDE the run's own rules ended it: a cancel request,
+#               or the policy's time budget ran out. Partial results are kept, but
+#               the API gives no shortlist.
+# (Team decision 7, 2026-12-02. Before it, the round limit and patience gave
+#  "stopped", so most runs had no shortlist.)
 RunStatus = Literal["queued", "running", "completed", "failed", "stopped"]
 
 # Warning labels the gate can attach to a decision (D1 "RiskFlag"):
@@ -163,7 +169,7 @@ class RunConfig(BaseModel):
     # --- (our addition) what to design, against what ---
     target_type: TargetType  # design "donor"s or "acceptor"s
     fixed_partner_smiles: str = Field(min_length=1, max_length=4096)  # the other half of every pair.
-    #   (4096 = D1's maximum SMILES length.) Open team question: D1 has no field for this.
+    #   (4096 = D1's maximum SMILES length.) Required: team decision 6, 2026-12-02.
 
     # --- D1 fields ---
     constraints: RunConstraints  # the three minimum targets (above)
@@ -353,6 +359,38 @@ class NearMiss(BaseModel):
 
 
 # ============================================================================
+# MATCHING MOLECULES (team decision 8, 2026-12-02)
+# ============================================================================
+
+def match_smiles(smiles: str) -> str:
+    """The form of a molecule used to decide "have we seen this before?".
+
+    It is RDKit's canonical SMILES WITHOUT stereo marks (isomericSmiles=False):
+    the @, @@, / and \\ characters that describe a molecule's 3-D arrangement
+    are left out. So two SMILES that differ only in those marks give the SAME
+    text here, and count as the same molecule.
+
+    Example (two spellings of 2-butene, one with cis/trans marks):
+        match_smiles("C/C=C/C") == match_smiles("CC=CC") == "CC=CC"
+
+    WHY (decision 8): generators and datasets often drop or change stereo
+    marks, so matching WITH them would treat one molecule as several. The full
+    SMILES, marks included, is still what we STORE and REPORT. Kyle's
+    de-duplication uses the same rule (his v3 file has both columns).
+
+    Note: isomericSmiles=False also drops isotope labels (e.g. [13C] -> C).
+    That doesn't matter for our molecules.
+
+    If RDKit can't read the text, it is returned unchanged, so a broken SMILES
+    still only matches itself.
+    """
+    mol = Chem.MolFromSmiles(smiles)  # None if RDKit can't read it
+    if mol is None:
+        return smiles
+    return Chem.MolToSmiles(mol, isomericSmiles=False)
+
+
+# ============================================================================
 # THE CANDIDATE: one donor+acceptor pair moving through the loop
 # ============================================================================
 
@@ -395,11 +433,14 @@ class Candidate(BaseModel):
         """The pair's identity, used to spot repeats (D2: "canonical ordered pairs").
 
         "Ordered" means donor first, then acceptor. Swapping them is a DIFFERENT
-        pair (D1). Before validation there is no canonical pair yet, so it falls
-        back to the raw generated text.
+        pair (D1). Both halves are in MATCHING form (see match_smiles below), so
+        two pairs that differ only in stereo marks count as the same pair (team
+        decision 8). The stored donor_smiles/acceptor_smiles keep their marks.
+        Before validation there is no canonical pair yet, so it falls back to
+        the raw generated text.
         """
         if self.donor_smiles and self.acceptor_smiles:
-            return f"{self.donor_smiles}>>{self.acceptor_smiles}"
+            return f"{match_smiles(self.donor_smiles)}>>{match_smiles(self.acceptor_smiles)}"
         return self.generated_smiles
 
 

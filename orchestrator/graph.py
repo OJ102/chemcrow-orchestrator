@@ -23,10 +23,13 @@ In words, each ROUND (iteration):
 
 How a run ENDS (function `_next_move`, rules checked in order):
   failed    - every prediction in a round failed
-  completed - the optional target_count was reached, or nothing is left to revise
-  stopped   - out of time (policy budget, D2: 30 min of WORKING time), out of
-              patience (optional, formula NM-4), or out of rounds while
-              candidates still needed revising
+  completed - the run ended by its OWN rules: the optional target_count was
+              reached, the round limit (max_iterations) was reached, patience
+              ran out (optional, formula NM-4), or nothing is left to revise
+  stopped   - something OUTSIDE the run ended it: a cancel request, or the
+              policy's time budget ran out (D2: 30 min of WORKING time)
+  (Team decision 7, 2026-12-02: only "completed" runs get a shortlist from the
+   API, so the run's own limits must end as "completed".)
 
 Saving and resuming: pass a disk checkpointer (storage.make_checkpointer) and
 the state is saved after every step under the run's thread_id. runner.py uses
@@ -204,8 +207,10 @@ def build_graph(tools: Tools, checkpointer=None, clock: Callable[[], float] = ti
         For each candidate the generator didn't already reject:
           1. Can RDKit read the molecule?        No -> ChemistryViolation "invalid_smiles"
           2. Build the donor+acceptor pair with the fixed partner, in canonical form.
-          3. Was this exact pair seen before?    Yes -> ChemistryViolation "duplicate_pair"
-             (D2 EC-C3-2: don't redo work on a repeated pair)
+          3. Was this pair seen before?          Yes -> ChemistryViolation "duplicate_pair"
+             (D2 EC-C3-2: don't redo work on a repeated pair). Compared WITHOUT
+             stereo marks (Candidate.pair_key, team decision 8), so a molecule that
+             differs from an earlier one only in @ / \\ marks counts as a repeat.
           4. Otherwise mark it valid.
         Invalid candidates stay in the batch (valid=False) so they're still logged.
         """
@@ -339,13 +344,17 @@ def build_graph(tools: Tools, checkpointer=None, clock: Callable[[], float] = ti
           1. valid candidates existed but EVERY prediction failed  -> failed
           2. optional target_count reached                         -> completed
           3. WORKING-time budget used up (policy.max_runtime_seconds) -> stopped
-          4. optional patience used up (NM-4 rounds w/o progress)  -> stopped
+          4. optional patience used up (NM-4 rounds w/o progress)  -> completed
           5. last round reached:
-               candidates still needed revising, or none were valid -> stopped
-               otherwise                                            -> completed
+               candidates still needed revising, or none were valid -> completed
+                                                    ("iteration budget ... exhausted")
+               otherwise                            -> completed ("no candidates left to revise")
           6. no valid candidates this round                        -> another round (retry)
           7. nothing left to revise                                -> completed
           8. otherwise                                             -> another round
+        Only rules 0 and 3 give "stopped": they are the only ones where something
+        outside the run's own settings ended it (team decision 7, 2026-12-02).
+        The stop_reason sentence still says WHICH rule ended the run.
         Kept in one function so the router and `finish` always agree on the reason.
         """
         cfg, policy = state["config"], state["policy"]
@@ -365,10 +374,10 @@ def build_graph(tools: Tools, checkpointer=None, clock: Callable[[], float] = ti
         if state.get("active_seconds", 0.0) >= policy.max_runtime_seconds:
             return "finish", "stopped", f"runtime budget ({policy.max_runtime_seconds} s) exhausted"
         if cfg.patience is not None and state["stale_iterations"] >= cfg.patience:
-            return "finish", "stopped", f"no near-miss progress for {cfg.patience} iterations"
+            return "finish", "completed", f"no near-miss progress for {cfg.patience} iterations"
         if state["iteration"] >= cfg.max_iterations:
-            if unrevised or not valid:
-                return "finish", "stopped", f"iteration budget ({cfg.max_iterations}) exhausted"
+            if unrevised or not valid:  # the reason tells the two cases apart; the status is the same
+                return "finish", "completed", f"iteration budget ({cfg.max_iterations}) exhausted"
             return "finish", "completed", "no candidates left to revise"
         if not valid:
             return "generate", "", ""

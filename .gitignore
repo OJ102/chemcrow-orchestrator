@@ -150,3 +150,5 @@ runs/
 *.db-shm
 .venv-synspace/
 experiments/output/
+# each person's own component choices (may contain local paths); the example is committed
+components.json

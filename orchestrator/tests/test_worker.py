@@ -25,16 +25,18 @@ from orchestrator.worker import Heartbeat, Worker
 TEST_POLICIES = {POLICY.policy_version: POLICY}
 
 
-def make_worker(tmp_path, generator, default=OPAQUE):
+def make_worker(tmp_path, generator, default=OPAQUE, table=None):
     """A worker on tmp_path's database, using the given fake generator.
 
+    default/table: the fake predictions, as in fakes.run: `table` gives chosen
+    molecules special predictions (e.g. {"CCO": GOOD}); every other molecule gets `default`.
     Returns (store, worker). Heartbeats every 0.05 s so tests don't wait long.
     should_cancel=store.is_cancel_requested is exactly how the real worker
     command wires up cancelling.
     """
     store = RunStore(tmp_path)
     tools = Tools(retriever=StubRetriever(), generator=generator,
-                  predictor=TablePredictor({}, default),
+                  predictor=TablePredictor(table or {}, default),
                   gate=PlaceholderGate(), ranker=PlaceholderRanker())
     graph = build_graph(tools, checkpointer=make_checkpointer(tmp_path), clock=FakeClock(),
                         should_cancel=store.is_cancel_requested,
@@ -59,12 +61,13 @@ def test_nothing_queued_means_nothing_to_do(tmp_path):
 
 
 def test_worker_runs_a_queued_run_to_the_end(tmp_path):
-    """OPAQUE molecules are always revised, so the run uses all 3 rounds and stops."""
+    """OPAQUE molecules are always revised, so the run uses all 3 rounds. The round
+    limit is the run's own rule, so it ends "completed" (team decision 7)."""
     store, worker = make_worker(tmp_path, ListGenerator(THREE_ROUNDS))
     queue(store, "r1")
     record = worker.process_next_run()
     assert record.run_id == "r1" and record.claimed_by == "w-test"
-    assert record.status == "stopped" and record.stop_reason == "iteration budget (3) exhausted"
+    assert record.status == "completed" and record.stop_reason == "iteration budget (3) exhausted"
     assert len(saved_state(worker.graph.checkpointer, "r1")["history"]) == 3
 
 
@@ -147,7 +150,7 @@ def test_a_stale_run_is_taken_over_and_resumed(tmp_path):
     store, worker = make_worker(tmp_path, ListGenerator(THREE_ROUNDS[1:]))
     record = worker.process_next_run()
     assert record.run_id == "r1" and record.claimed_by == "w-test"
-    assert record.status == "stopped"
+    assert record.status == "completed"
     saved = saved_state(worker.graph.checkpointer, "r1")
     assert [c.iteration for c in saved["history"]] == [1, 2, 3]
 

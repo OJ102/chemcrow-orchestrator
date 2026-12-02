@@ -18,7 +18,8 @@ The router uses its default non-thinking request in both auto setups.
 Copy this `eval/` directory alongside `agent.py`, `chemcrow_tools.py`, and
 `opv_tools.py` in the cluster checkout. Use the ChemCrow virtual environment
 with its dependencies, the OPV database at
-`~/llm/data/classified_opv_database.csv`, and the available upstream services.
+`~/llm/data/molecule_summary_with_ids.csv` (since 2026-11-28; the older
+`classified_opv_database.csv` is used if it's missing), and the available upstream services.
 Start the local vLLM server using your existing `serve_vllm.sh` workflow
 before running the live cases. The agent uses the API key in `~/llm/.api_key`.
 

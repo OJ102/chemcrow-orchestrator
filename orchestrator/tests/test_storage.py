@@ -24,7 +24,8 @@ from orchestrator.tests.fakes import (CONFIG, OPAQUE, POLICY, FakeClock, ListGen
                                       TablePredictor)
 
 # Three rounds of one molecule each. With OPAQUE (too dark) every round is
-# revised, so a run uses all 3 rounds and ends "stopped" at the iteration budget.
+# revised, so a run uses all 3 rounds and ends at the iteration budget, as
+# "completed" (team decision 7: the round limit is the run's own rule).
 THREE_ROUNDS = [["c1ccccc1"], ["Cc1ccccc1"], ["CCc1ccccc1"]]
 
 
@@ -73,9 +74,9 @@ def test_a_finished_run_survives_a_restart(tmp_path):
     # "Restart": brand-new saver, graph and runs table, same files on disk.
     graph = build_graph(make_tools(ListGenerator([])), checkpointer=make_checkpointer(tmp_path))
     saved = graph.get_state({"configurable": {"thread_id": "run-1"}}).values
-    assert saved["status"] == "stopped" and len(saved["history"]) == 3
+    assert saved["status"] == "completed" and len(saved["history"]) == 3
     record = RunStore(tmp_path).get("run-1")
-    assert record.status == "stopped" and record.iteration == 3
+    assert record.status == "completed" and record.iteration == 3
     assert record.stop_reason == "iteration budget (3) exhausted"
 
 
@@ -106,7 +107,7 @@ def test_a_crash_is_recorded_as_failed_then_resume_finishes_the_run(tmp_path):
     # "Restart" with a new saver and graph (same generator object, so it won't crash again).
     graph = build_graph(tools, checkpointer=make_checkpointer(tmp_path), clock=FakeClock())
     record = resume_run(graph, RunStore(tmp_path), "run-1")
-    assert record.status == "stopped" and record.iteration == 3
+    assert record.status == "completed" and record.iteration == 3
     assert record.failure is None  # cleared when the run resumed
     saved = graph.get_state({"configurable": {"thread_id": "run-1"}}).values
     assert [c.iteration for c in saved["history"]] == [1, 2, 3]  # round 1 wasn't redone
