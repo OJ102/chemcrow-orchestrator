@@ -15,6 +15,24 @@ format), plus D2's cancel endpoint and two endpoints Nyla asked for:
   GET  /api/v1/runs/{run_id}/events       the run's audit log, page by page  (D2 G4)
   GET  /api/v1/health                     is a worker running?               (our addition)
 
+HUMAN REVIEWS of a run's results (2026-12-02). D2's C5 endpoints, as written:
+  POST /api/v1/runs/{run_id}/handoffs              send a candidate to DFT or the LAB -> 201
+  POST /api/v1/handoffs/{handoff_id}/acknowledgements  DFT/lab confirm they received it
+  POST /api/v1/handoffs/{handoff_id}/feedback      results come back -> 202 "submitted"
+  GET  /api/v1/handoffs/{handoff_id}               one handoff, with its feedback IDs
+  GET  /api/v1/feedback/{feedback_id}              one feedback record
+plus our additions:
+  POST /api/v1/handoffs/{handoff_id}/close         results are in, the follow-up is done (2026-12-03)
+  POST /api/v1/handoffs/{handoff_id}/cancel        call it off before any results     (2026-12-03)
+  POST /api/v1/runs/{run_id}/reviews               DECLINE a candidate, with a reason code
+  GET  /api/v1/runs/{run_id}/handoffs              a run's handoffs     (for the dashboard)
+  GET  /api/v1/runs/{run_id}/reviews               a run's declines     (for the dashboard)
+WHO is acting: everyone shares one API token, so the reviewer's name comes in an
+`X-Reviewer` header (decision 2026-12-02), required for handoffs, acknowledgements,
+closing, cancelling and declines. It's trusted as given until real user accounts (G1) exist.
+NOT BUILT: checking feedback and publishing it into a new knowledge snapshot
+(Kyle's C1 job), so feedback stays "submitted".
+
 It never RUNS anything: POST /runs only records the run as "queued" and replies
 at once (D1: 202 Accepted = "your order is in", not "it's done"). The separate
 worker program (worker.py) picks it up. Both share the runs database.
@@ -44,7 +62,7 @@ import time
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Mapping, Optional
+from typing import Literal, Mapping, Optional
 from uuid import UUID, uuid4
 
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -58,8 +76,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .policies import POLICIES
 from .runner import FINISHED, saved_state
-from .state import Policy, RunConfig, RunConstraints, RunStatus, TargetType
-from .storage import RunRecord, RunStore, _iso, _now, body_fingerprint, make_checkpointer
+from .state import (CANDIDATE_ID_PATTERN, DeclineReason, Policy, RunConfig, RunConstraints,
+                    RunStatus, TargetType)
+from .storage import (HandoffRecord, RunRecord, RunStore, StateConflict, _iso, _now,
+                      body_fingerprint, make_checkpointer)
 from .worker import STALE_AFTER
 
 API_PREFIX = "/api/v1"  # D1: all paths begin with /api/v1
@@ -156,6 +176,84 @@ class CancelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class HandoffRequest(BaseModel):
+    """The body of POST /runs/{id}/handoffs (D2 C5): send one candidate to DFT or the lab."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str = Field(pattern=CANDIDATE_ID_PATTERN)  # e.g. "it2-c05"
+    destination: Literal["DFT", "LAB"]  # DFT = computer simulation; LAB = real measurement
+    # D2: references to supporting evidence. There's no artifact store yet, so they
+    # are stored but not checked. default_factory=list: [] if left out.
+    evidence_refs: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class AcknowledgeRequest(BaseModel):
+    """The body of POST /handoffs/{id}/acknowledgements: must be exactly {} (D2)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CloseHandoffRequest(BaseModel):
+    """The body of POST /handoffs/{id}/close: must be exactly {} (like D2's cancel)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class CancelHandoffRequest(BaseModel):
+    """The body of POST /handoffs/{id}/cancel: an optional reason, e.g. {"note": "lab is full"}."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str = Field(default="", max_length=2000)  # free text for humans; never audited
+
+
+class MeasurementInput(BaseModel):
+    """One measured value coming back from DFT or the lab (D2 C5 "MeasurementInput").
+
+    Example: {"property": "pce_percent", "value": 7.9, "unit": "percentage_points",
+              "conditions": {"device": "inverted"}, "source_ref": "lab-notebook-12 p4"}
+    D2 says property/unit/conditions are checked against Kyle's versioned C1
+    dictionary. That doesn't exist yet, so only the shape is checked here.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    property: str = Field(min_length=1, max_length=64)  # what was measured
+    # allow_inf_nan=False: refuse infinity and "not a number" (D2: finite values only)
+    value: float = Field(allow_inf_nan=False)
+    unit: str = Field(min_length=1, max_length=32)
+    conditions: dict = Field(default_factory=dict)  # how it was measured (free-form for now)
+    source_ref: str = Field(min_length=1, max_length=256)  # where exactly it comes from
+
+
+class FeedbackRequest(BaseModel):
+    """The body of POST /handoffs/{id}/feedback (D2 C5)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_id: str = Field(min_length=1, max_length=128)  # one ID per submission; a correction needs a new one
+    measurements: list[MeasurementInput] = Field(min_length=1, max_length=100)  # D2: at most 100
+    artifact_refs: list[UUID] = Field(default_factory=list, max_length=50)  # stored, not checked yet
+
+
+class ReviewRequest(BaseModel):
+    """The body of POST /runs/{id}/reviews (our addition): DECLINE one candidate.
+
+    Example: {"candidate_id": "it1-c03", "verdict": "declined",
+              "reason_code": "SYNTHESIS_CONCERN", "note": "needs a 9-step synthesis"}
+    "verdict" has one allowed value for now; it's there so other verdicts can be
+    added later without changing the shape. (Approving = creating a handoff.)
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str = Field(pattern=CANDIDATE_ID_PATTERN)
+    verdict: Literal["declined"]
+    reason_code: DeclineReason  # one code from the fixed list in state.py (required, per Nyla)
+    note: str = Field(default="", max_length=2000)  # optional explanation for humans
+
+
 # ============================================================================
 # THE APP
 # ============================================================================
@@ -247,6 +345,11 @@ def create_app(runs_dir: Path, api_token: str,
         code = {404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED"}.get(exc.status_code, "HTTP_ERROR")
         return _error_response(request, exc.status_code, code, str(exc.detail))
 
+    @app.exception_handler(StateConflict)
+    async def on_state_conflict(request: Request, exc: StateConflict):
+        """A review change not allowed in the record's current state (storage.py) -> 409."""
+        return _error_response(request, 409, exc.code, exc.message)
+
     @app.exception_handler(sqlite3.OperationalError)
     async def on_database_error(request: Request, exc: sqlite3.OperationalError):
         """The database is busy or unreachable: D1 says 503, safe to retry with the same key."""
@@ -290,6 +393,73 @@ def create_app(runs_dir: Path, api_token: str,
         if record is None:
             raise ApiError(404, "NOT_FOUND", f"No run with run_id {run_id}")
         return record
+
+    def require_reviewer(x_reviewer: Optional[str] = Header(default=None, alias="X-Reviewer")) -> str:
+        """WHO is acting, from the X-Reviewer header (required; decision 2026-12-02).
+
+        Used with Depends(...) on the endpoints that need a human reviewer.
+        Missing, blank or over 128 characters -> 422 naming the header.
+        """
+        name = (x_reviewer or "").strip()
+        if not name or len(name) > 128:
+            raise ApiError(422, "VALIDATION_ERROR", "Invalid request", [{
+                "field": "X-Reviewer",
+                "reason": "Required header: the reviewer's name or ID (1-128 characters)"}])
+        return name
+
+    def post_once(store: RunStore, endpoint: str, key: str, body_hash: str, status_code: int,
+                  response: dict, change) -> JSONResponse:
+        """The idempotency pattern for the review POSTs (D1, like create_run).
+
+        Same key seen before -> the stored reply (or 409 if the body differs).
+        Otherwise call change(receipt), which makes the change AND saves the
+        receipt in one transaction (storage.py). If it returns False, an identical
+        request saved its receipt a moment ago, so reply as that one did.
+        """
+        receipt = store.find_receipt(SHARED_CALLER, endpoint, key)
+        if receipt:
+            return replay(receipt, body_hash)
+        done = change({"caller_id": SHARED_CALLER, "endpoint": endpoint, "key": key,
+                       "body_hash": body_hash, "status_code": status_code, "response": response})
+        if not done:
+            return replay(store.find_receipt(SHARED_CALLER, endpoint, key), body_hash)
+        return JSONResponse(response, status_code=status_code)
+
+    def candidate_standing(record: RunRecord, candidate_id: str) -> tuple[bool, bool]:
+        """Where a candidate stands in a run: (shortlisted, set_aside).
+
+        Raises 404 if the run has no candidate with that ID (D2: "missing pair 404").
+        Shortlisted = on the ranked list of a COMPLETED run (D1: only completed runs
+        have a shortlist). Set aside = escalated, which counts even while the run
+        is still going (D2: escalation doesn't pause the run).
+        """
+        saved = saved_state(checkpointer, record.run_id)
+        if candidate_id not in {c.candidate_id for c in saved.get("history", [])}:
+            raise ApiError(404, "NOT_FOUND", f"Run {record.run_id} has no candidate {candidate_id!r}")
+        shortlisted = (record.status == "completed"
+                       and candidate_id in {c.candidate_id for c in saved.get("ranked", [])})
+        set_aside = candidate_id in {c.candidate_id for c in saved.get("escalated", [])}
+        return shortlisted, set_aside
+
+    def handoff_view(handoff: HandoffRecord) -> dict:
+        """A handoff in D2's GET /handoffs/{id} shape, plus our extra fields (marked)."""
+        return {
+            "handoff_id": handoff.handoff_id, "run_id": handoff.run_id,
+            "candidate_id": handoff.candidate_id, "destination": handoff.destination,
+            "state": handoff.state, "feedback_ids": handoff.feedback_ids,
+            # our additions:
+            "requested_by": handoff.requested_by, "acknowledged_by": handoff.acknowledged_by,
+            "ended_by": handoff.ended_by, "end_note": handoff.end_note,
+            "evidence_refs": handoff.evidence_refs,
+            "created_at": handoff.created_at, "updated_at": handoff.updated_at,
+        }
+
+    def find_handoff(store: RunStore, handoff_id: UUID) -> HandoffRecord:
+        """The handoff with this ID, or a 404 error."""
+        handoff = store.get_handoff(str(handoff_id))
+        if handoff is None:
+            raise ApiError(404, "NOT_FOUND", f"No handoff with handoff_id {handoff_id}")
+        return handoff
 
     def run_view(record: RunRecord, live: bool = False) -> dict:
         """A run in D1's "Run" shape (plus our additions stop_reason and cancel_requested).
@@ -464,9 +634,12 @@ def create_app(runs_dir: Path, api_token: str,
             "candidates": [c.model_dump(mode="json") for c in saved.get("history", [])],
             # The run's audit log is long, so it has its own (paged) endpoint:
             "events": f"{API_PREFIX}/runs/{record.run_id}/events",
+            # HUMAN REVIEWS (2026-12-02): candidates sent to DFT/lab, and declines.
+            "handoffs": [handoff_view(h) for h in store.list_handoffs(record.run_id)],
+            "reviews": [r.model_dump() for r in store.list_reviews(record.run_id)],
             # Parts of Nyla's request that don't exist in the system yet:
             "not_yet_available": [
-                "human reviews (approve/decline with reviewer, time, reason): needs D2 Handoff/Feedback records",
+                "feedback validation and knowledge-snapshot publishing: Kyle's C1 (feedback stays 'submitted')",
                 "prediction_batch_id: needs D2 PredictionBatch records",
             ],
         }
@@ -493,6 +666,175 @@ def create_app(runs_dir: Path, api_token: str,
         # A full page might mean more events follow: give the position to continue from.
         next_cursor = str(events[-1]["seq"]) if len(events) == limit else None
         return {"items": events, "next_cursor": next_cursor}
+
+    # ------------------------------------------------------------------------
+    # HUMAN REVIEWS (D2 C5 + our additions, 2026-12-02)
+    # ------------------------------------------------------------------------
+
+    @app.post(f"{API_PREFIX}/runs/{{run_id}}/handoffs", status_code=201)
+    def create_handoff(run_id: UUID, body: HandoffRequest, request: Request,
+                       store: RunStore = Depends(get_store),
+                       reviewer: str = Depends(require_reviewer),
+                       idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """Send one candidate to DFT or the LAB (D2) -> 201 {handoff_id, state: "requested"}.
+
+        Allowed only for a SHORTLISTED or SET-ASIDE (escalated) candidate (D2),
+        otherwise 409 NOT_ELIGIBLE. Unknown run or candidate -> 404. A declined
+        candidate -> 409 DECLINED.
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /runs/{run_id}/handoffs"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        receipt = store.find_receipt(SHARED_CALLER, endpoint, key)
+        if receipt:  # checked first, so a repeated request gets its first reply even if things changed since
+            return replay(receipt, body_hash)
+        record = find_run(store, run_id)
+        shortlisted, set_aside = candidate_standing(record, body.candidate_id)
+        if not (shortlisted or set_aside):
+            raise ApiError(409, "NOT_ELIGIBLE", "Only shortlisted or set-aside (escalated) candidates "
+                                                "can be handed off")
+        handoff_id = str(uuid4())
+        response = {"handoff_id": handoff_id, "state": "requested"}
+        return post_once(store, endpoint, key, body_hash, 201, response, lambda r: store.create_handoff(
+            handoff_id, record.run_id, body.candidate_id, body.destination,
+            [str(ref) for ref in body.evidence_refs], requested_by=reviewer, receipt=r,
+            request_id=request.state.request_id))
+
+    @app.post(f"{API_PREFIX}/handoffs/{{handoff_id}}/acknowledgements", status_code=200)
+    def acknowledge_handoff(handoff_id: UUID, body: AcknowledgeRequest, request: Request,
+                            store: RunStore = Depends(get_store),
+                            reviewer: str = Depends(require_reviewer),
+                            idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """DFT/lab confirm they received the handoff (D2) -> 200 {handoff_id, state: "acknowledged"}.
+
+        Only a "requested" handoff can be acknowledged, otherwise 409 INVALID_STATE.
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /handoffs/{handoff_id}/acknowledgements"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        find_handoff(store, handoff_id)  # 404 if unknown
+        response = {"handoff_id": str(handoff_id), "state": "acknowledged"}
+        return post_once(store, endpoint, key, body_hash, 200, response, lambda r: store.acknowledge_handoff(
+            str(handoff_id), acknowledged_by=reviewer, receipt=r, request_id=request.state.request_id))
+
+    @app.post(f"{API_PREFIX}/handoffs/{{handoff_id}}/close", status_code=200)
+    def close_handoff(handoff_id: UUID, body: CloseHandoffRequest, request: Request,
+                      store: RunStore = Depends(get_store),
+                      reviewer: str = Depends(require_reviewer),
+                      idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """The follow-up is finished (our endpoint for D2's last step) -> 200 {handoff_id, state: "closed"}.
+
+        Only a handoff whose results came back ("results_received") can be closed,
+        otherwise 409 INVALID_STATE. After closing, no more feedback is accepted.
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /handoffs/{handoff_id}/close"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        find_handoff(store, handoff_id)  # 404 if unknown
+        response = {"handoff_id": str(handoff_id), "state": "closed"}
+        return post_once(store, endpoint, key, body_hash, 200, response, lambda r: store.end_handoff(
+            str(handoff_id), "closed", ended_by=reviewer, receipt=r, request_id=request.state.request_id))
+
+    @app.post(f"{API_PREFIX}/handoffs/{{handoff_id}}/cancel", status_code=200)
+    def cancel_handoff(handoff_id: UUID, body: CancelHandoffRequest, request: Request,
+                       store: RunStore = Depends(get_store),
+                       reviewer: str = Depends(require_reviewer),
+                       idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """Call a handoff off before any results came back -> 200 {handoff_id, state: "cancelled"}.
+
+        Only a "requested" or "acknowledged" handoff can be cancelled, otherwise 409
+        INVALID_STATE. The candidate is then free to be handed off again or declined.
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /handoffs/{handoff_id}/cancel"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        find_handoff(store, handoff_id)  # 404 if unknown
+        response = {"handoff_id": str(handoff_id), "state": "cancelled"}
+        return post_once(store, endpoint, key, body_hash, 200, response, lambda r: store.end_handoff(
+            str(handoff_id), "cancelled", ended_by=reviewer, note=body.note, receipt=r,
+            request_id=request.state.request_id))
+
+    @app.post(f"{API_PREFIX}/handoffs/{{handoff_id}}/feedback", status_code=202)
+    def submit_feedback(handoff_id: UUID, body: FeedbackRequest, request: Request,
+                        store: RunStore = Depends(get_store),
+                        x_reviewer: Optional[str] = Header(default=None, alias="X-Reviewer"),
+                        idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """Results come back for a handoff (D2) -> 202 {feedback_id, state: "submitted"}.
+
+        202 = accepted, not yet checked: validating it and publishing it into a new
+        knowledge snapshot is Kyle's C1 job (not built yet). X-Reviewer is optional
+        here (results may come from an outside lab); without it the sender is "api".
+        The handoff must be acknowledged first (409 INVALID_STATE), and a source_id
+        can only be sent once per handoff (409 DUPLICATE_SOURCE).
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /handoffs/{handoff_id}/feedback"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        find_handoff(store, handoff_id)
+        feedback_id = str(uuid4())
+        response = {"feedback_id": feedback_id, "state": "submitted"}
+        sender = (x_reviewer or "").strip()[:128] or "api"
+        return post_once(store, endpoint, key, body_hash, 202, response, lambda r: store.add_feedback(
+            feedback_id, str(handoff_id), body.source_id,
+            [m.model_dump() for m in body.measurements], [str(ref) for ref in body.artifact_refs],
+            submitted_by=sender, receipt=r, request_id=request.state.request_id))
+
+    @app.get(f"{API_PREFIX}/handoffs/{{handoff_id}}")
+    def get_handoff(handoff_id: UUID, store: RunStore = Depends(get_store)):
+        """One handoff with its feedback IDs (D2 shape plus who/when)."""
+        return handoff_view(find_handoff(store, handoff_id))
+
+    @app.get(f"{API_PREFIX}/feedback/{{feedback_id}}")
+    def get_feedback(feedback_id: UUID, store: RunStore = Depends(get_store)):
+        """One feedback record (D2 shape, plus the measurements and who sent it)."""
+        feedback = store.get_feedback(str(feedback_id))
+        if feedback is None:
+            raise ApiError(404, "NOT_FOUND", f"No feedback with feedback_id {feedback_id}")
+        return {
+            "feedback_id": feedback.feedback_id, "handoff_id": feedback.handoff_id,
+            "state": feedback.state, "rejection_reason": feedback.rejection_reason,
+            "snapshot_id": feedback.snapshot_id,
+            # our additions:
+            "source_id": feedback.source_id, "measurements": feedback.measurements,
+            "artifact_refs": feedback.artifact_refs, "submitted_by": feedback.submitted_by,
+            "received_at": feedback.received_at,
+        }
+
+    @app.post(f"{API_PREFIX}/runs/{{run_id}}/reviews", status_code=201)
+    def decline_candidate(run_id: UUID, body: ReviewRequest, request: Request,
+                          store: RunStore = Depends(get_store),
+                          reviewer: str = Depends(require_reviewer),
+                          idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key")):
+        """DECLINE a candidate with a reason code (our addition) -> 201 {review_id, verdict}.
+
+        Any candidate of the run can be declined (most often a set-aside one).
+        Already declined -> 409 ALREADY_REVIEWED; already handed off -> 409 HANDOFF_EXISTS.
+        """
+        key = check_key(idempotency_key)
+        endpoint = f"POST /runs/{run_id}/reviews"
+        body_hash = body_fingerprint(body.model_dump(mode="json"))
+        receipt = store.find_receipt(SHARED_CALLER, endpoint, key)
+        if receipt:
+            return replay(receipt, body_hash)
+        record = find_run(store, run_id)
+        candidate_standing(record, body.candidate_id)  # 404 if the run has no such candidate
+        review_id = str(uuid4())
+        response = {"review_id": review_id, "candidate_id": body.candidate_id, "verdict": body.verdict}
+        return post_once(store, endpoint, key, body_hash, 201, response, lambda r: store.add_review(
+            review_id, record.run_id, body.candidate_id, body.reason_code, body.note,
+            reviewer=reviewer, receipt=r, request_id=request.state.request_id))
+
+    @app.get(f"{API_PREFIX}/runs/{{run_id}}/handoffs")
+    def list_handoffs(run_id: UUID, store: RunStore = Depends(get_store)):
+        """A run's handoffs, oldest first (our addition, for the dashboard)."""
+        record = find_run(store, run_id)
+        return {"items": [handoff_view(h) for h in store.list_handoffs(record.run_id)]}
+
+    @app.get(f"{API_PREFIX}/runs/{{run_id}}/reviews")
+    def list_reviews(run_id: UUID, store: RunStore = Depends(get_store)):
+        """A run's declines, oldest first (our addition, for the dashboard)."""
+        record = find_run(store, run_id)
+        return {"items": [r.model_dump() for r in store.list_reviews(record.run_id)]}
 
     @app.get(f"{API_PREFIX}/health")
     def health(store: RunStore = Depends(get_store)):

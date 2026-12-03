@@ -139,7 +139,9 @@ the spec; 🟡 = partly; ⬜ = not yet (a later step).
 | Area | Spec (D1/D2) | Our code now | Status |
 |---|---|---|---|
 | Outcomes | Accept / Revise / Escalate / Stop | Same (`state.Outcome`) | ✅ |
-| Escalate | Set aside, no pause, handoff later | Set-aside pile `escalated`; no pause. Handoff records come with C5/API work | ✅ (handoff ⬜) |
+| Escalate | Set aside, no pause, handoff later | Set-aside pile `escalated`; no pause | ✅ |
+| Handoff + Feedback (C5) | `POST /runs/{id}/handoffs` (shortlisted or escalated only), acknowledgements, feedback (≤100 measurements, unique source per handoff), `GET /handoffs/{id}`, `GET /feedback/{id}`; lifecycle requested → acknowledged → results_received → closed/cancelled | **Done 2026-12-02** with D2's paths, bodies and codes. Reviewer from an `X-Reviewer` header (no accounts yet). Close and cancel added 2026-12-03 (`POST /handoffs/{id}/close` and `/cancel`, our paths). Not built: units checked against C1's dictionary, feedback validation/publishing (Kyle's C1) | 🟡 (rest waits on Kyle) |
+| Declines (ours) | Not in D2 (our Q2: reason code + note) | `POST /runs/{id}/reviews` with a fixed reason-code list; a candidate is handed off **or** declined | ✅ (ours) |
 | What a candidate is | A pair: `candidate_id`, `donor_smiles`, `acceptor_smiles` | Same; the generated molecule is paired with the fixed partner | ✅ |
 | Predicted values | Six D1 values, per-value uncertainty (nullable), `in_domain`, `status ok/failed` | Same (`Values`, `Uncertainty`, `Prediction`) | ✅ |
 | Run constraints | `avt_min_fraction`, `pce_min_percent`, `lue_min_percent` | Same (`RunConstraints`). OPV-likeness and uncertainty limits are in `Policy` | ✅ |
@@ -154,7 +156,7 @@ the spec; 🟡 = partly; ⬜ = not yet (a later step).
 | Saving state | SQLite store, checkpoint per phase, leases, idempotency receipts, audit events | **Phase 1 done (2026-11-06):** SQLite checkpoint after every step + a `runs` table with D1's Run fields; resume after a crash. Two files, not D2's single store (team decision). Leases/fencing **deferred** (one worker; PR-03); receipts → item 5; audit events → item 6 | ✅ Phase 1 |
 | Time budget | 30-minute run budget | Counts **working time only**; downtime between a crash and a resume isn't counted (decision Q3) | ✅ |
 | Tool failures | Retry 3× (1 s, 2 s + 0–250 ms jitter) for timeouts and temporary errors; permanent errors never retried; then `failed` | **Done (2026-11-10)**, `retry.py`, on all five tool calls. Temporary = `TemporaryToolError`, `TimeoutError`, `ConnectionError`. Failure codes `DEPENDENCY_UNAVAILABLE`, `TOOL_ERROR`, `ALL_PREDICTIONS_FAILED`, `UNKNOWN_POLICY`, `INTERNAL_ERROR` | ✅ |
-| Deadlines | 120 s generation, 120 s prediction | Stored in `Policy.deadlines_seconds`; **enforced later** by each real tool's network timeout (decision Q3) | 🟡 |
+| Deadlines | 120 s generation, 120 s prediction | **Enforced 2026-12-03**: the orchestrator stops waiting after `Policy.deadlines_seconds`; a late attempt is a temporary error (retried) | ✅ |
 | Audit log (G4) | AuditEvent per required transition, in the same transaction; no molecular text, tokens or secrets; ordered; `GET /runs/{id}/events?limit=&cursor=` | **Done**: `audit_events` table (+ `seq` for order, `detail`), written in the same transaction as each change; empty actor refused; tool attempts and round summaries also recorded; events endpoint with cursor paging | ✅ |
 | Operational log (G4) | Bounded rotating files; never drops required audit | `logs.py`: `runs/logs/api.log`, `worker.log`, 5 MB × 3 | ✅ |
 | API | `POST /runs`, `GET /runs/{id}`, cancel, `GET /runs/{id}/shortlist`; plus Nyla's list + report endpoints | **Done (2026-11-10)**, `api.py` (FastAPI): all of them in D1's paths, shapes and error format, plus `GET /health`. `POST /runs` also requires `target_type` + `fixed_partner_smiles` (our addition; a breaking change by D1's rule, so D1 must be updated) | ✅ |

@@ -527,6 +527,24 @@ with uvicorn on **127.0.0.1 only**.
 | `GET /api/v1/runs/{run_id}/report` | Nyla | every candidate in full + id lists + pinned versions + `not_yet_available` |
 | `GET /api/v1/runs/{run_id}/events?limit=&cursor=` | D2 G4 | the audit trail, oldest first; `next_cursor` for the next page; bad cursor → 422 |
 | `GET /api/v1/health` | ours | `worker_online` = a worker seen in the last 60 s |
+| `POST /api/v1/runs/{run_id}/handoffs` | D2 C5 | → `201 {handoff_id, state: "requested"}`. Needs `X-Reviewer`. Shortlisted or escalated candidates only (`409 NOT_ELIGIBLE`); unknown candidate → 404; declined → `409 DECLINED` |
+| `POST /api/v1/handoffs/{id}/acknowledgements` | D2 C5 | body `{}`; `requested` → `acknowledged`, else `409 INVALID_STATE`. Needs `X-Reviewer` |
+| `POST /api/v1/handoffs/{id}/feedback` | D2 C5 | → `202 {feedback_id, state: "submitted"}`; handoff → `results_received`. Needs an acknowledged handoff; same `source_id` twice → `409 DUPLICATE_SOURCE`; 1–100 finite measurements |
+| `POST /api/v1/handoffs/{id}/close` | ours (D2 step) | body `{}`; `results_received` → `closed`, else `409 INVALID_STATE`. Needs `X-Reviewer` |
+| `POST /api/v1/handoffs/{id}/cancel` | ours (D2 step) | body `{"note": ...}` (optional); `requested`/`acknowledged` → `cancelled`, else `409 INVALID_STATE`. Frees the candidate. Needs `X-Reviewer` |
+| `GET /api/v1/handoffs/{id}`, `GET /api/v1/feedback/{id}` | D2 C5 | D2's shapes plus who/when (`ended_by`, `end_note` too) |
+| `POST /api/v1/runs/{run_id}/reviews` | ours | decline with `reason_code` (list in `state.DeclineReason`) + optional `note`. Needs `X-Reviewer`. Twice → `409 ALREADY_REVIEWED`; handed off → `409 HANDOFF_EXISTS` |
+| `GET /api/v1/runs/{run_id}/handoffs`, `.../reviews` | ours | a run's handoffs / declines, oldest first |
+
+**Human reviews (2026-12-02).** Storage: three tables in `runs.db`
+(`handoffs`, `feedback`, `reviews`). Each change is saved in **one transaction**
+with its idempotency receipt and its audit event (`RunStore._in_transaction`);
+a state rule that fails raises `StateConflict`, which the API turns into 409.
+Audit events: `handoff_requested`, `handoff_acknowledged`, `handoff_closed`,
+`handoff_cancelled` (2026-12-03, `RunStore.end_handoff`), `feedback_submitted`,
+`candidate_declined` (result_code = the reason code), with actor
+`reviewer:<X-Reviewer>`; notes are never put in the audit log. **Not built:**
+feedback validation and publishing into a knowledge snapshot (Kyle's C1).
 
 **`CreateRunRequest`**: D1's fields plus our additions: `target_type` and
 `fixed_partner_smiles` (**required**: a run can't happen without them; by D1's
@@ -568,10 +586,13 @@ Every tool call in the graph goes through `call_with_retry(tool, call, report=..
 `TemporaryToolError` is defined in `interfaces.py`: teammates' tools raise it to
 mean "try me again". `sleep` and `rng` are replaceable, so tests don't really wait.
 
-**Deadlines** (D2: 120 s per generation/prediction call) are stored in
-`Policy.deadlines_seconds` but **not enforced yet** (decision Q3): each real tool's
-connection code will enforce its own as a network timeout, which then counts as
-a temporary error.
+**Deadlines** (D2: 120 s per generation/prediction attempt; **enforced since
+2026-12-03**): `graph.call_tool` passes `Policy.deadlines_seconds["generation"]` or
+`["prediction"]` as `call_with_retry(..., deadline=)`. `call_with_deadline` runs the
+attempt in a background thread and stops waiting after that many seconds, raising
+`DeadlineExceeded` (a `TimeoutError`, so it's retried). Python can't kill the
+abandoned attempt: it runs on until it ends and its answer is thrown away. The
+retriever, gate and ranker have no D2 deadline.
 
 ---
 

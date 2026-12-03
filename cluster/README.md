@@ -25,8 +25,9 @@ After editing a script here, copy it over again (see "Updating a script" below).
 ├── agent-venv/    the AGENT's environment for the OPV tools: openai, rdkit, pandas
 ├── chemcrow-venv/ Python 3.10 + ChemCrow with the laptop's .venv-chemcrow versions (LangChain 0.0.275)
 ├── chemcrow-src/  a copy of the repo's chemcrow/ package (installed editable into chemcrow-venv)
-├── data/          molecule_summary_with_ids.csv (Kyle's molecule list with donor/acceptor counts,
-│                  2026-11-28; used by opv_tools.py) and the older classified_opv_database.csv (fallback)
+├── data/          molecule_summary_with_ids.csv (Kyle's molecule list with donor/acceptor counts;
+│                  v3 of 2026-12-02 adds structures with and without stereo marks; used by
+│                  opv_tools.py) and the older classified_opv_database.csv (fallback)
 ├── opv_tools.py, agent.py
 ├── hf/            the downloaded model Qwen/Qwen3.8-27B, BF16 (70 GB)
 ├── .api_key       the server's password (random; only readable by sathiysk)
@@ -406,6 +407,21 @@ All 252 runs succeeded: every tool, every category, all 4 setups.
     ours **249/252**. After the fixes, the Wikipedia misses pass, and `cmp-2` (all tools,
     thinking off) still uses python_repl for a subtraction.
   - Details: [eval/results/2026-11-28-new-data-summary.md](eval/results/2026-11-28-new-data-summary.md).
+- **Kyle's molecule file v3 (2026-12-02).**
+  - Same file name. `canonical_smiles` is replaced by `canonical_smiles_stereo` (full
+    structure) and `canonical_smiles_nonstereo` (stereo marks removed). v2 still loads.
+  - Team decision 8: rows with the same name that differ only in stereo marks are now
+    **merged** (their pair counts added). v3 has 37 such groups (75 rows); e.g. ITIC's two
+    rows become one with 1,382 acceptor pairs. The stereo-free key is computed by RDKit,
+    not read from Kyle's column (one molecule, PBDTTFTQ-DO, is spelled differently there).
+  - Y6, L8-BO, D18, PTB7-Th and ITIC keep their roles (checked on the cluster). The evals
+    were not re-run on v3.
+  - **Startup fix:** loading the molecule file took **~228 s**, already with v2, because
+    RDKit's aromaticity step explodes on one huge molecule (FTPDI3: 210 s; FTPDI2: 12 s).
+    Molecules over 300 atoms (10 of them) now use RDKit's simpler "MDL" aromaticity method,
+    so the load takes **~5.5 s**. Every other molecule is read exactly as before.
+  - The v2 file is kept on the cluster as `data/molecule_summary_with_ids_v2_2026-11-28.csv`,
+    and the previous tools file as `opv_tools.py.bak-2026-11-28`.
 - **Recommended setup: router + thinking off.** It's as accurate as the others,
   the model sees 5–6 tools instead of 24, it never needed the empty-answer retry,
   and it's fast (median 7.7 s). Thinking still only adds time.

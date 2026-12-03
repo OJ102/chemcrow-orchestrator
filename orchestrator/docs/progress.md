@@ -123,6 +123,75 @@ spec in many places and must be reshaped before real tools are connected.
 
 ## Log
 
+### 2026-12-03: Handoff close/cancel + enforced 120 s deadlines
+
+Two of the orchestrator's own unfinished spec items, done before Om's checkpoint work.
+- **Closing and cancelling a handoff** (D2's last lifecycle steps; D2 names no
+  endpoints, so we chose two, like `POST /runs/{id}/cancel`):
+  - `POST /handoffs/{id}/close`, body `{}`: `results_received` → `closed`. No more
+    feedback is accepted after that.
+  - `POST /handoffs/{id}/cancel`, body `{"note": "..."}` (note optional):
+    `requested` or `acknowledged` → `cancelled`. The candidate is then free to be
+    handed off again or declined.
+  - Anything else → `409 INVALID_STATE`; ending is final. Both need `X-Reviewer`.
+  - Storage: `RunStore.end_handoff`. New columns `ended_by` and `end_note`, added
+    automatically to a `runs.db` from 2026-12-02. Audit events `handoff_closed` and
+    `handoff_cancelled`; the note is never audited.
+- **Deadlines enforced** (replaces decision Q3's "leave it to each tool"):
+  - Each generator or predictor attempt runs in a background thread. After
+    `Policy.deadlines_seconds` (120 s each) we stop waiting.
+  - The late attempt counts as a `TimeoutError` (`DeadlineExceeded`). It's
+    retried like other temporary errors, and if all 3 attempts are late the run
+    fails `DEPENDENCY_UNAVAILABLE`.
+  - Code: `retry.call_with_deadline`, `call_with_retry(..., deadline=)`, and
+    `graph.call_tool`.
+  - Limit: Python can't kill a running call, so an abandoned attempt keeps going
+    in the background until it finishes. Tools should still set their own timeouts.
+- Tests: 113 → **124 passed** (6 in `test_reviews.py`, 5 in `test_retry.py`).
+- Still not ours to finish alone: G1 roles (team call), fencing for several
+  workers (optional), and the parts that wait on teammates.
+
+### 2026-12-02 (evening): Kyle's molecule file v3
+- Same file name and rows (4,023). `canonical_smiles` is now two columns:
+  `canonical_smiles_stereo` and `canonical_smiles_nonstereo`. `role_note` is still empty.
+- Checks: every structure parses; Y6 4/4,103 and L8-BO 4/2,238 → acceptor; D18 → donor.
+  Kyle's stereo-free column matches our rule (`isomericSmiles=False`) for all but one
+  molecule (PBDTTFTQ-DO: the same molecule, spelled differently by another RDKit version).
+- **37 groups (75 rows) share one stereo-free SMILES**: the column was added but these rows
+  weren't merged. None disagree on primary_role.
+- `cluster/opv_tools.py`: reads either column layout; merges rows with the same name and
+  the same stereo-free structure (counts added; the key is Kyle's stereo-free column).
+  3,517 names; ITIC → 1,382 acceptor pairs, EH-IDTBR → 67.
+- Uploaded to the cluster (v2 and the old tools file kept as backups) and tested there.
+- **Found and fixed a slow start:** loading took ~228 s (already with v2). RDKit's
+  aromaticity step takes 210 s on FTPDI3 alone (522 atoms, huge fused rings). Molecules
+  over 300 atoms (10) now use the simpler MDL aromaticity method → load ~5.5 s. Other
+  molecules are unchanged.
+- Still open for Kyle: the 37 groups, 128 nameless rows, 13 ties without a note, 44
+  mixed-role molecules.
+
+### 2026-12-02 (later): Human reviews: handoffs, feedback, declines
+- Built D2's C5 handoff/feedback endpoints in our API, exactly as D2 specifies
+  (paths, bodies, 201/200/202, 404/409/422). C5 is Nyla's component, but her dashboard
+  talks to our single API, so Shashank decided to build them now and tell Nyla.
+- **Decisions (Shashank, 2026-12-02):**
+  - declines are a **separate review record** (`POST /runs/{id}/reviews`, verdict
+    "declined", required reason code + optional note; follows Q2 of 2026-10-22).
+    Starting reason codes: LOW_CONFIDENCE_IN_MODEL, NOT_NOVEL, SYNTHESIS_CONCERN,
+    SAFETY_CONCERN, OUT_OF_SCOPE, OTHER (`state.DeclineReason`);
+  - the reviewer's name comes in an **`X-Reviewer` header** (required for handoffs,
+    acknowledgements and declines; optional for feedback) until real accounts (G1) exist.
+- Rules: only shortlisted (completed run) or escalated candidates can be handed off; a
+  candidate is handed off **or** declined, not both; feedback needs an acknowledged
+  handoff and a new `source_id` each time.
+- Storage: tables `handoffs`, `feedback`, `reviews` in runs.db; each change saved with its
+  idempotency receipt and audit event in one transaction. `storage.py` now uses
+  `from __future__ import annotations` (RunStore's `list` method hid the `list` type).
+- The report now includes `handoffs` and `reviews`.
+- Not built: feedback validation and publishing into a knowledge snapshot (Kyle's C1),
+  checking units against C1's dictionary, closing or cancelling a handoff.
+- Tests: 99 → **113 passed** (`tests/test_reviews.py`, 14 new).
+
 ### 2026-12-02: Team decisions 6–9 adopted and built
 - The write-up was posted on Discord (2026-11-30). Kyle agreed with decision 8, and nobody
   objected to the rest, so all four recommendations are adopted.

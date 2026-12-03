@@ -99,6 +99,19 @@ RunStatus = Literal["queued", "running", "completed", "failed", "stopped"]
 RiskFlag = Literal["OUT_OF_DOMAIN", "HIGH_UNCERTAINTY", "UNCERTAINTY_UNAVAILABLE",
                    "CONSTRAINT_VIOLATION"]
 
+# Why a human reviewer DECLINED a candidate (our addition; decision Q2 of 2026-10-22,
+# starting list chosen 2026-12-02). A fixed list, so the reasons can be counted and
+# fed back into improving the system; the reviewer can add a free-text note too.
+#   LOW_CONFIDENCE_IN_MODEL - the reviewer doesn't trust the predicted numbers
+#   NOT_NOVEL               - a known molecule, or too close to one
+#   SYNTHESIS_CONCERN       - likely too hard or too costly to make
+#   SAFETY_CONCERN          - toxic, unstable or otherwise unsafe to handle
+#   OUT_OF_SCOPE            - not what this project is looking for
+#   OTHER                   - anything else (explain it in the note)
+# Adding a reason later is easy; renaming or removing one breaks old records.
+DeclineReason = Literal["LOW_CONFIDENCE_IN_MODEL", "NOT_NOVEL", "SYNTHESIS_CONCERN",
+                        "SAFETY_CONCERN", "OUT_OF_SCOPE", "OTHER"]
+
 # The names of the six predicted numbers (D1 "Values"). Used as dictionary keys
 # when something is "per value", e.g. the uncertainty limit for each one.
 ValueName = Literal["opv_likeness", "donor_homo_eV", "acceptor_lumo_eV",
@@ -221,11 +234,12 @@ class Policy(BaseModel):
     # Any value listed here whose uncertainty is unknown or bigger -> Escalate (D2).
     uncertainty_max_by_target: dict[ValueName, float]
     max_runtime_seconds: int = Field(default=1800, gt=0)  # whole-run time budget. D2 proposes 30 min.
-    # D2's per-call deadlines, in seconds: how long one generator or predictor call
-    # may take. STORED but NOT ENFORCED yet (decision Q3, 2026-11-10): stopping a
-    # Python call that's still running is unreliable, so each real tool's
-    # connection code will enforce its deadline as a network timeout, and a
-    # timeout then counts as a temporary error (retried, see retry.py).
+    # D2's per-call deadlines, in seconds: how long one generator ("generation") or
+    # predictor ("prediction") attempt may take. ENFORCED since 2026-12-03 (this
+    # replaces decision Q3's "leave it to each tool"): the orchestrator stops
+    # waiting after this long, and the late attempt counts as a temporary error
+    # (retried, see retry.py's DEADLINES). Tools should still set their own
+    # network timeouts, so an abandoned attempt doesn't run on for long.
     deadlines_seconds: dict[str, float] = Field(
         default_factory=lambda: {"generation": 120.0, "prediction": 120.0})
 

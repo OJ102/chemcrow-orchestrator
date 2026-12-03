@@ -61,7 +61,8 @@ orchestrator/
 ├── gate.py            # PLACEHOLDER gate (Arleen's) and ranker (Nyla's), following D2
 ├── stubs.py           # FAKE retriever, generator and predictor
 ├── graph.py           # the LangGraph workflow (nodes, routing, end conditions)
-├── storage.py         # saving to disk: checkpoint database + runs/receipts/workers tables (SQLite)
+├── storage.py         # saving to disk: checkpoint database + runs/receipts/workers/audit tables,
+│                      #   and the human-review tables handoffs/feedback/reviews (SQLite)
 ├── runner.py          # start/resume/run-claimed runs, read saved results, keep the runs table up to date
 ├── policies.py        # registry of approved policy versions (only a placeholder so far)
 ├── worker.py          # the WORKER program: claims queued runs, heartbeats, recovers crashed runs
@@ -78,9 +79,10 @@ orchestrator/
     ├── test_storage.py    # saving, reloading after a restart, crash + resume, runs table
     ├── test_worker.py     # claiming, cancelling, stale-run takeover, heartbeats
     ├── test_api.py        # every endpoint, error format, token, idempotency
-    ├── test_retry.py      # the retry rules
+    ├── test_retry.py      # the retry rules and the 120 s deadlines
     ├── test_audit.py      # audit trail, failure codes, events endpoint, log files
-    └── test_components.py # the stand-in/real switch: loading, options, clear errors
+    ├── test_components.py # the stand-in/real switch: loading, options, clear errors
+    └── test_reviews.py    # human reviews: handoffs to DFT/lab, feedback, declines
 ```
 
 ## Setup and running (Windows / PowerShell)
@@ -122,7 +124,7 @@ python -m pip install -r orchestrator/requirements.txt
 python -m pytest orchestrator/tests -v
 ```
 
-Expected: `99 passed`.
+Expected: `124 passed`.
 
 ### 4. Run the demo
 
@@ -214,6 +216,23 @@ tmux new -s orch-worker   # then: python -m orchestrator worker --db ~/runs
 | `GET /api/v1/runs/{run_id}/report` | Everything about a run in one bundle |
 | `GET /api/v1/runs/{run_id}/events` | The run's audit trail: who did what, page by page (`?limit=&cursor=`) |
 | `GET /api/v1/health` | Is a worker running? |
+
+**Human reviews** (2026-12-02). These need an `X-Reviewer: <name>` header saying who
+is acting (except feedback, where it's optional), and every POST needs an `Idempotency-Key`:
+
+| Endpoint | What it does |
+|---|---|
+| `POST /api/v1/runs/{run_id}/handoffs` | Send a shortlisted or set-aside candidate to `DFT` or the `LAB` → `201 {handoff_id, state: "requested"}` (D2) |
+| `POST /api/v1/handoffs/{id}/acknowledgements` | DFT/lab confirm they received it (body `{}`) → `acknowledged` (D2) |
+| `POST /api/v1/handoffs/{id}/feedback` | Results come back (measurements) → `202 {feedback_id, state: "submitted"}` (D2) |
+| `POST /api/v1/handoffs/{id}/close` | Results are in, the follow-up is done (body `{}`) → `closed` (our endpoint for D2's last step) |
+| `POST /api/v1/handoffs/{id}/cancel` | Call it off before any results (body `{"note": ...}`, optional) → `cancelled`; frees the candidate |
+| `GET /api/v1/handoffs/{id}` / `GET /api/v1/feedback/{id}` | Read one handoff / one feedback record (D2) |
+| `POST /api/v1/runs/{run_id}/reviews` | **Decline** a candidate with a `reason_code` and an optional `note` (our addition) |
+| `GET /api/v1/runs/{run_id}/handoffs` / `.../reviews` | A run's handoffs / declines (our addition; also in the report) |
+
+Checking feedback and adding it to the knowledge base is Kyle's part (C1) and
+isn't built yet, so feedback stays `submitted`.
 
 **Log files:** both programs write their messages to `runs/logs/api.log` and
 `runs/logs/worker.log` (5 MB each, keeping the last 3, so they never fill the

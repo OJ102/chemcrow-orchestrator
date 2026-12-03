@@ -157,7 +157,8 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
 - **Failure codes:** DEPENDENCY_UNAVAILABLE, TOOL_ERROR, ALL_PREDICTIONS_FAILED,
   UNKNOWN_POLICY, INTERNAL_ERROR.
 - **Audit log:** written in the same transaction as each change; no SMILES.
-- **Rotating log files.** Deadlines stored but not enforced yet.
+- **Rotating log files.**
+- **Deadlines enforced (2026-12-03):** 120 s per generator/predictor attempt; late = temporary error (retried).
 
 ---
 
@@ -171,9 +172,8 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
 - **Team:** decisions 6–8 settled 2026-12-02 (see §7 item 3a). Still open: (9) the
   gate thresholds (peer review PR-06): Arleen to propose them from measured model
   error; blocked on Om's PCE folds 2–5.
-- **Kyle:** v3 of the molecule CSV promised for 2026-12-02 evening, with two labelled
-  canonical-SMILES columns (with and without stereo marks). When it arrives: check
-  the column names, upload it to the cluster `~/llm/data/`, update `cluster/opv_tools.py`.
+- **Kyle:** v3 of the molecule CSV arrived 2026-12-02; it's on the cluster in `~/llm/data/`
+  and `cluster/opv_tools.py` reads it (see §7 item 1). Tool startup fixed (228 s → 5.5 s).
 - **Kyle's data review:** de-duplicate **pairs**, not molecules (27,361 valid
   pair rows, 5,797 unique pairs); his "invalid" counts were all empty cells.
 
@@ -190,6 +190,10 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
    `molecule_summary_with_ids.csv` (pair counts per role + `primary_role`). It's on the
    cluster in `~/llm/data/` and used by `cluster/opv_tools.py`. His remaining clean-up:
    129 repeated names, 128 nameless rows, 13 ties without a note.
+   **v3 arrived 2026-12-02** (same file name): two SMILES columns, with and without stereo
+   marks. `opv_tools.py` reads it and merges same-name rows that differ only in stereo marks
+   (37 groups / 75 rows in v3; Kyle didn't merge them himself). Still open for Kyle: those
+   37 groups, 128 nameless rows, 13 ties without a note, 44 mixed-role molecules.
 2. **Local LLM on the GPU cluster** (in progress). **Done 2026-11-14:** vLLM
    serving `Qwen/Qwen3.8-27B` on GPU 2 (tmux session `vllm`, port 8200,
    SSH key login `ssh uc-gpu`); smoke test passed. **Multi-step tool calling
@@ -289,7 +293,17 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
    - stand-in/real switch: `orchestrator/components.py`, `--components FILE`, `components.example.json`;
    - teammate guide `docs/plugging-in.md`;
    - messages to Kyle (Y6/L8-BO labels) and Jaxon (SynSpace) drafted for Shashank to send.
+3c. **Done 2026-12-02: human reviews.** D2's C5 handoff/feedback endpoints, plus our
+   `POST /runs/{id}/reviews` for declines (reason code + note). Reviewer comes from an
+   `X-Reviewer` header. Details: progress.md 2026-12-02 (later); 113 tests. **Tell Nyla**
+   (she owns C5 and the dashboard). Not built: feedback validation/publishing (Kyle's C1).
+3d. **Done 2026-12-03: our last small spec items.** `POST /handoffs/{id}/close` and
+   `/cancel` (our paths for D2's last lifecycle steps), and the 120 s deadlines are now
+   enforced. 124 tests. Uncommitted. What's left of OUR spec: G1 roles (team call; the
+   shared token is Phase 1) and fencing for several workers (optional). Everything else
+   waits on teammates. Next: Om's checkpoint. Om says the weights and vocabulary are in the
+   package and the code is the private repo github.com/Vino-OPV/CycleChem (readable with
+   Shashank's GitHub account; last commit 61a7696, 2026-08-11).
 4. Later (waiting on teammates): connect the real tools (Jaxon, Arleen, Kyle) to the slots, the
    bounded diverse near-miss archive, full structured repair instructions,
-   an LLM step for objective → constraints, and D2 Handoff/Feedback records
-   for human reviews.
+   an LLM step for objective → constraints, prediction batch records.

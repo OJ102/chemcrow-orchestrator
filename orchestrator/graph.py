@@ -120,16 +120,24 @@ def build_graph(tools: Tools, checkpointer=None, clock: Callable[[], float] = ti
         if on_event is not None:
             on_event(run_id, **event)
 
+    # Which tools have a D2 per-call deadline, and its name in Policy.deadlines_seconds.
+    # The others (retriever, gate, ranker) have none in D2, so they're not timed.
+    deadline_names = {"generator": "generation", "predictor": "prediction"}
+
     def call_tool(state: OPVState, tool: str, call):
         """Call a tool through the retry rules, reporting failed/retried attempts as audit events.
 
-        Only the error's TYPE goes into the audit detail, never its message, which
-        might contain SMILES (D2: no molecular text in the audit log).
+        The generator and predictor get the policy's deadline (D2: 120 s per
+        attempt; decision 2026-12-03); a late attempt counts as a TimeoutError and
+        is retried (retry.py). Only the error's TYPE goes into the audit detail,
+        never its message, which might contain SMILES (D2: no molecular text in the audit log).
         """
         def report(tool_name, attempt, result_code, error):
             emit(state["run_id"], action="tool_attempt", result_code=result_code, phase=tool_name,
                  attempt=attempt, detail=type(error).__name__ if error else None)
-        return call_with_retry(tool, call, report=report, sleep=sleep)
+        name = deadline_names.get(tool)
+        deadline = state["policy"].deadlines_seconds.get(name) if name else None
+        return call_with_retry(tool, call, report=report, sleep=sleep, deadline=deadline)
 
     def timed(step):
         """Wrap a step so it also reports how long it worked (for the time budget).

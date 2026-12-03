@@ -9,7 +9,7 @@ The orchestrator runs the design loop: find evidence → invent molecules → pr
 properties → decide → repeat, then rank the winners. **It doesn't do any chemistry
 itself.** It calls your component through a *slot*: a fixed method name with fixed
 inputs and outputs (the "contract"). Today every slot holds a **stand-in** that returns
-fake but correctly shaped data, so the loop already works end to end (99 tests). When
+fake but correctly shaped data, so the loop already works end to end (124 tests). When
 your real component has the method your slot needs, you name it in a small settings file
 and the orchestrator uses it. **Nothing in the orchestrator's code changes.**
 
@@ -181,6 +181,25 @@ class MyRanker:
 | `GET /api/v1/runs/{id}/report` | the full report: shortlist, set-aside, near misses, rejections |
 | `POST /api/v1/runs/{id}/cancel` | ask a run to stop |
 | `GET /api/v1/health` | is the API up? |
+
+**Human reviews** (added 2026-12-02). These requests also need an `X-Reviewer: <name>`
+header saying who is acting (optional for feedback):
+
+| Request | What it does |
+|---|---|
+| `POST /api/v1/runs/{id}/handoffs` | send a shortlisted or set-aside candidate to DFT or the lab. Body: `{"candidate_id": "it1-c02", "destination": "DFT"}` (or `"LAB"`) |
+| `POST /api/v1/handoffs/{id}/acknowledgements` | DFT/lab confirm they received it. Body: `{}` |
+| `POST /api/v1/handoffs/{id}/feedback` | send results back. Body: `{"source_id": "...", "measurements": [{"property", "value", "unit", "conditions", "source_ref"}]}` (1–100 measurements) |
+| `GET /api/v1/handoffs/{id}`, `GET /api/v1/feedback/{id}` | read one back |
+| `POST /api/v1/runs/{id}/reviews` | decline a candidate. Body: `{"candidate_id": "...", "verdict": "declined", "reason_code": "...", "note": "..."}`. Reason codes: `LOW_CONFIDENCE_IN_MODEL`, `NOT_NOVEL`, `SYNTHESIS_CONCERN`, `SAFETY_CONCERN`, `OUT_OF_SCOPE`, `OTHER` |
+| `GET /api/v1/runs/{id}/handoffs`, `GET /api/v1/runs/{id}/reviews` | a run's handoffs and declines (also in the report) |
+
+| `POST /api/v1/handoffs/{id}/close` | results are in, the follow-up is done. Body: `{}` (added 2026-12-03) |
+| `POST /api/v1/handoffs/{id}/cancel` | call it off before any results. Body: `{"note": "..."}`, note optional (added 2026-12-03) |
+
+A candidate is either handed off or declined, not both (409). Cancelling a handoff
+frees the candidate again. Handoff states follow D2: `requested → acknowledged →
+results_received → closed`; `requested` or `acknowledged` can become `cancelled`.
 
 The interactive docs, where you can try each request, are at `http://127.0.0.1:8100/docs`
 while the API runs.
