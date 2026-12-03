@@ -47,9 +47,10 @@ save required audit fails the write"). Every change method therefore asks WHO
 is making it (`actor`, e.g. "api" or "worker:<id>"). Audit records never
 contain SMILES text, tokens or secrets (D2), only short codes and counts.
 
-WHAT IS STILL DEFERRED: D2's full leases with fencing tokens. The heartbeat
-and the "claimed_by" check are a lighter version, enough for one worker
-(decision, 2026-11-08).
+NOT BUILT ON PURPOSE: D2's full leases with fencing tokens. The heartbeat and
+the "claimed_by" check are a lighter version, enough for one worker (decision,
+2026-11-08). Shashank's decision on 2026-12-03: we run ONE worker, so this isn't
+needed; build it only if we ever want several workers at the same time.
 """
 
 # Type hints are NOT evaluated when the file loads (they're kept as text). Needed

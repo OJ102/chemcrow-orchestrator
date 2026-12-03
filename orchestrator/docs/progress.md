@@ -148,8 +148,11 @@ Two of the orchestrator's own unfinished spec items, done before Om's checkpoint
   - Limit: Python can't kill a running call, so an abandoned attempt keeps going
     in the background until it finishes. Tools should still set their own timeouts.
 - Tests: 113 → **124 passed** (6 in `test_reviews.py`, 5 in `test_retry.py`).
-- Still not ours to finish alone: G1 roles (team call), fencing for several
-  workers (optional), and the parts that wait on teammates.
+- **Decided (Shashank, 2026-12-03): we are NOT building fencing tokens for
+  several workers.** We run one worker, so there's nothing for them to protect
+  against. If we ever want several workers at once, build them then.
+- Still not ours to finish alone: G1 roles (team call) and the parts that wait
+  on teammates.
 
 ### 2026-12-02 (evening): Kyle's molecule file v3
 - Same file name and rows (4,023). `canonical_smiles` is now two columns:

@@ -443,8 +443,10 @@ that aren't a change to the runs table (retried tool calls, finished rounds)
 use `record_event`. `list_events(run_id, limit, after_seq)` reads them back in order.
 Heartbeats are **not** audited (every 20 s would drown out the real events).
 
-**Still deferred:** D2's full leases with fencing tokens. The heartbeat and
-`claimed_by` checks are a lighter version, enough for one worker.
+**Not built on purpose:** D2's full leases with fencing tokens. The heartbeat and
+`claimed_by` checks are a lighter version, enough for one worker. Decided
+2026-12-03: we run one worker, so this stays unbuilt unless we ever want several
+at the same time.
 
 ---
 

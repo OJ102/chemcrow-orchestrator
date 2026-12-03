@@ -300,7 +300,8 @@ $env:ORCHESTRATOR_API_TOKEN = "secret"; .\.venv-langgraph\Scripts\python.exe -m 
 3d. **Done 2026-12-03: our last small spec items.** `POST /handoffs/{id}/close` and
    `/cancel` (our paths for D2's last lifecycle steps), and the 120 s deadlines are now
    enforced. 124 tests. Uncommitted. What's left of OUR spec: G1 roles (team call; the
-   shared token is Phase 1) and fencing for several workers (optional). Everything else
+   shared token is Phase 1). Fencing for several workers: **decided 2026-12-03 not to
+   build it** (we run one worker; revisit only if we ever want several at once). Everything else
    waits on teammates. Next: Om's checkpoint. Om says the weights and vocabulary are in the
    package and the code is the private repo github.com/Vino-OPV/CycleChem (readable with
    Shashank's GitHub account; last commit 61a7696, 2026-08-11).
